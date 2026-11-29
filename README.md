@@ -36,6 +36,8 @@ The backup contains your transactions — keep it somewhere private.
 ## Using it
 1. **Import** → add an account (bank or credit card) → drop in the statement PDF → enter its
    password if asked → check the totals match your statement → Import.
+   Statements that are images (like some HSBC app downloads) are read automatically with built-in
+   text recognition. It runs on your device and takes a few seconds per page. Always check the totals.
 2. **Review** → for each unknown merchant/person, pick a category and keep "Remember" ticked.
    Next month those are sorted automatically.
 3. Card bill payments and transfers between your own accounts are matched and kept out of
