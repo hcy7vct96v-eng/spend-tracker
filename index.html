@@ -51,6 +51,13 @@ input[type=checkbox] { min-height:0; width:18px; height:18px; vertical-align:mid
 .card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
 .muted { color:var(--text2); } .small { font-size:13px; } .nowrap { white-space:nowrap; } .num { text-align:right; font-variant-numeric:tabular-nums; }
 .pos { color:var(--pos); } .okline { color:var(--pos); font-weight:600; }
+#lock { position:fixed; inset:0; z-index:60; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:24px; }
+.lockbox { width:min(320px, 100%); display:flex; flex-direction:column; gap:10px; text-align:center; }
+.lockbox .lockicon { font-size:40px; } .lockbox h2 { margin-bottom:8px; } .lockbox input { text-align:center; font-size:22px; letter-spacing:6px; min-height:50px; }
+.lockbox button { min-height:46px; }
+body.locked header, body.locked main, body.locked #toast { visibility:hidden; }
+body.veiled header, body.veiled main, body.veiled #modal, body.veiled #toast { visibility:hidden; }
+body.veiled::after { content:'₹'; position:fixed; inset:0; display:flex; align-items:center; justify-content:center; font-size:64px; color:var(--text2); }
 .mnote { color:var(--accent); font-size:13px; font-weight:550; margin-top:2px; } .mnote.inline { display:inline; font-size:14px; margin-left:6px; }
 .notebox input { flex:1 1 260px; } .oneby .oneNote { display:block; width:100%; margin-top:4px; font-size:13px; min-height:32px; } .err { color:var(--err); } .hidden { display:none !important; }
 .notice { background:var(--warnbg); border:1px solid var(--warnline); border-radius:10px; padding:10px 14px; margin-bottom:14px; cursor:pointer; }
@@ -175,9 +182,10 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-0154';</script>
+<script>window.APP_VERSION = '2026.11.30-0244';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
+<div id="lock" class="hidden"></div>
 <div id="modal" class="hidden"></div>
 <div id="toast" class="toast hidden"></div>
 <div id="tip" class="hidden"></div>
@@ -860,23 +868,28 @@ else if (typeof exports === 'object')
   const RE_PAIR_SKIP_SOFT = /\bemi\b|loan|savings|cashback\s+earned/i;
   const RE_PAIR_SKIP = { test: l => RE_PAIR_SKIP_HARD.test(l) || (RE_PAIR_SKIP_SOFT.test(l) && !/purchase|debit|payment|opening|previous|total\s+(amount\s+)?due/i.test(l)) };
   /** Possible true values of a printed figure: as read, and - if it looks like "₹" was read as a digit - without its first digit. */
-  function candidates(a, raw) {
+  function candidates(a, raw, phantom) {
     const out = [a.value];
     const t = (raw || '').replace(/^\s*[+]?\s*/, '');
+    if (phantom && t[0] === phantom && t.replace(/[^0-9]/g, '').length >= 2) {
+      // this document reads ₹ as `phantom`: the stripped reading comes first
+      const alt = parseFloat(t.slice(1).replace(/^,/, '').replace(/,/g, ''));
+      if (isFinite(alt) && alt >= 0) return [alt, a.value];
+    }
     if (/^\d{3},\d{3}\.\d{2}$/.test(t) || /^[2-7]\d{1,2},\d{2},\d{3}\.\d{2}$/.test(t) || /^[2-7]\d{1,3}\.\d{2}$/.test(t) || /^[2-7]\d{1,2},\d{3}\.\d{2}$/.test(t)) {
       const alt = parseFloat(t.slice(1).replace(/^,/, '').replace(/,/g, ''));
-      if (isFinite(alt) && alt > 0) out.push(alt);
+      if (isFinite(alt) && alt >= 0) out.push(alt);
     }
     return out;
   }
   /** Card statements: totals and balances from the summary, whatever style it's printed in. */
-  function cardSummary(allLines, found) {
+  function cardSummary(allLines, found, phantom) {
     const slots = { opening: [], closing: [], debit: [], credit: [] }, extras = {};
     const EXAMPLE = /^\s*[a-h]\)\s|^\s*\(?[ivx]+\)\s|e\.g\.|example|illustrat|for instance|\bif you\b/i;
     for (const p of labelValuePairs(allLines)) {
       const l = p.label.replace(/\s+/g, ' ').trim();
       if (RE_PAIR_SKIP.test(l) || EXAMPLE.test(l)) continue;
-      const c = { vals: candidates(p.a, p.raw), l, page: p.page || 1 };
+      const c = { vals: candidates(p.a, p.raw, phantom), printed: p.a.value, l, page: p.page || 1 };
       const add = k => { if (slots[k].length < 3) slots[k].push(c); };
       if (/opening|previous\s+(balance|statement|outstanding|due)|last\s+statement\s+bal/i.test(l)) { add('opening'); continue; }
       if (/total\s+(amount\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance|net\s+balance|^total\s+due/i.test(l)) { add('closing'); continue; }
@@ -899,7 +912,7 @@ else if (typeof exports === 'object')
         const debitMainLabel = acc[2] ? acc[2].c.l : '';
         const debit = v.debit != null ? Math.round((v.debit + (/charge|fee/i.test(debitMainLabel) ? 0 : exSum)) * 100) / 100 : null;
         let score = 0;
-        if (v.opening != null && v.closing != null && debit != null && v.credit != null && Math.abs(v.opening + debit - v.credit - v.closing) < 0.5) score += 4;
+        if (v.opening != null && v.closing != null && debit != null && v.credit != null && Math.abs(v.opening + debit - v.credit - v.closing) < 1.0) score += 4;   // total due may be rounded to the rupee
         if (found && debit != null && Math.abs(debit - found.debit) < 0.5) score += 2;
         if (found && v.credit != null && Math.abs(v.credit - found.credit) < 0.5) score += 2;
         score -= acc.reduce((a, b) => a + (b ? b.cost : 0), 0);
@@ -916,7 +929,7 @@ else if (typeof exports === 'object')
     return {
       debit: best.debit, credit: best.v.credit, opening: best.v.opening, closing: best.v.closing,
       dLabels: pickD ? [pickD.c.l].concat(usesEx ? ex.filter(e => e.vals[0] !== 0).map(e => e.l) : []) : [], cLabel: pickC ? pickC.c.l : null,
-      repaired: best.acc.some(a => a && a.v !== a.c.vals[0]),
+      repaired: best.acc.some(a => a && a.c.printed != null && a.v !== a.c.printed),
     };
   }
 
@@ -1061,7 +1074,7 @@ else if (typeof exports === 'object')
         cur = null; lastLine = line; continue;
       }
 
-      let amount = null, dir = null, balance = null, how = '', noDecFlag = false;
+      let amount = null, dir = null, balance = null, how = '', noDecFlag = false, rawAmt = '';
       if (isCard) {
         let a = amts[amts.length - 1];
         if (amtCol != null) {
@@ -1071,7 +1084,7 @@ else if (typeof exports === 'object')
           desc = descCells.filter(c => c.x < a.cell.x).map(c => c.text).join(' ').replace(/\s+/g, ' ').replace(/^[·•|\]\s]*(\d{1,2}:\d{2}(:\d{2})?\s*(am|pm)?)?[\s·•|]*/i, '').trim();
         }
         if (/\bbalance\b(?!\s+transfer)|outstanding|total\s+(amount\s+)?due|minimum\s+(amount\s+)?due/i.test(desc)) { cur = null; lastLine = line; continue; }
-        amount = a.value;
+        amount = a.value; rawAmt = a.cell ? a.cell.text : '';
         if (a.noDec && String(Math.round(a.value)).length >= 3) { amount = a.value / 100; noDecRows++; noDecFlag = true; }
         dir = (a.suffix === 'cr' || a.negative) ? 'credit' : 'debit';
         how = a.suffix ? 'suffix' : 'default';
@@ -1111,7 +1124,7 @@ else if (typeof exports === 'object')
         } else y = new Date().getFullYear();
       }
       if (dm.repaired) repairedDates++;
-      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag };
+      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt };
       txns.push(cur);
       lastLine = line;
     }
@@ -1203,10 +1216,79 @@ else if (typeof exports === 'object')
     if (!txns.length) warnings.push('No transactions found. This layout may not be supported yet — use "Copy masked layout" and share it so the parser can be improved.');
 
     let tot = findTotals(allLines);
+    // A scan may read the ₹ sign as a digit ("₹420.00" -> "3420.00"). If one first digit is far too common, that's what happened.
+    let phantom = null;
+    if (isCard) {
+      const firsts = {};
+      const coreOf = t => { const m = /([0-9][0-9,]*(?:\.\d{1,2})?)\s*(?:cr|dr)?\s*$/i.exec((t.rawAmt || '').replace(/\s+/g, '')); return m ? m[1] : null; };
+      const cores = txns.map(coreOf).filter(Boolean);
+      for (const c2 of cores) firsts[c2[0]] = (firsts[c2[0]] || 0) + 1;
+      const top = Object.entries(firsts).sort((a2, b2) => b2[1] - a2[1])[0];
+      if (top && cores.length >= 5 && /[237]/.test(top[0]) && top[1] / cores.length >= 0.6) phantom = top[0];
+      if (phantom) {
+        let n2 = 0;
+        for (const t of txns) {
+          const c2 = coreOf(t); if (!c2 || c2[0] !== phantom || c2.replace(/[^0-9]/g, '').length < 2) continue;
+          let alt = parseFloat(c2.slice(1).replace(/^,/, '').replace(/,/g, ''));
+          if (t.noDec || !/\.\d/.test(c2)) alt = alt / 100;
+          if (!(alt > 0)) continue;
+          t._pn = t.noDec; t._pm = t.mismatch; t.altAmount = t.amount; t.readAs = t.amount; t.readAsText = (t.rawAmt || c2).trim(); t.amount = Math.round(alt * 100) / 100; t.rupeeFix = true; t.mismatch = false; t.noDec = false; n2++;
+        }
+        // keep this reading only if it agrees with the statement's own summary better than the amounts as printed
+        const sums = () => ({ debit: txns.filter(t => t.dir === 'debit').reduce((a2, t) => a2 + t.amount, 0), credit: txns.filter(t => t.dir === 'credit').reduce((a2, t) => a2 + t.amount, 0) });
+        const agree = (cs, f) => (cs.debit != null && Math.abs(cs.debit - f.debit) < 1 ? 1 : 0) + (cs.credit != null && Math.abs(cs.credit - f.credit) < 1 ? 1 : 0);
+        const fS = sums(), csS = cardSummary(allLines, fS, phantom);
+        const stripped = txns.filter(t => t.rupeeFix).map(t => [t, t.amount]);
+        for (const [t] of stripped) { t.amount = t.altAmount; }
+        const fP = sums(), csP = cardSummary(allLines, fP, null);
+        if (agree(csS, fS) > agree(csP, fP) || (agree(csS, fS) === agree(csP, fP) && agree(csS, fS) === 0 && n2 >= 8)) {
+          for (const [t, v] of stripped) t.amount = v;
+          if (n2) warnings.push(`This scan read the ₹ sign as a "${phantom}" in front of most amounts; removed it from ${n2} amount(s), marked "amount corrected".`);
+        } else {
+          for (const [t] of stripped) { t.rupeeFix = false; t.readAs = undefined; t.readAsText = undefined; t.altAmount = undefined; t.noDec = t._pn; t.mismatch = t._pm; }
+          phantom = null;
+        }
+      }
+    }
     const foundSums = { debit: txns.filter(t => t.dir === 'debit').reduce((a2, t) => a2 + t.amount, 0), credit: txns.filter(t => t.dir === 'credit').reduce((a2, t) => a2 + t.amount, 0) };
     if (isCard) {
-      const cs = cardSummary(allLines, foundSums);
+      const cs = cardSummary(allLines, foundSums, phantom);
       if (cs.repaired) warnings.push('Some summary figures had the ₹ sign misread as a digit by the scan; the app worked out the right reading from how the figures add up.');
+      // Reconcile rows with the statement's totals: each row may be either reading ("as printed" or "without a phantom first digit").
+      let rowFixes = 0;
+      const P = x => Math.round(x * 100);
+      for (const [dir, target] of [['debit', cs.debit], ['credit', cs.credit]]) {
+        if (target == null) continue;
+        const rows = txns.filter(t => t.dir === dir);
+        const need = rows.reduce((a2, t) => a2 + P(t.amount), 0) - P(target);   // amount to remove (negative: to add back)
+        if (Math.abs(need) < 1) continue;
+        const opts = [];
+        rows.forEach((t, i) => {
+          if (t.rupeeFix && t.altAmount != null) { opts.push({ i, delta: P(t.amount) - P(t.altAmount), to: t.altAmount, undo: true }); return; }
+          const m = /([0-9][0-9,]*(?:\.\d{1,2})?)\s*(?:cr|dr)?\s*$/i.exec((t.rawAmt || '').replace(/\s+/g, ''));
+          if (!m || !/^[237]/.test(m[1]) || m[1].replace(/[^0-9]/g, '').length < 2) return;
+          let alt = parseFloat(m[1].slice(1).replace(/^,/, '').replace(/,/g, ''));
+          if (t.noDec || !/\.\d/.test(m[1])) alt = alt / 100;
+          if (alt > 0 && alt < t.amount) opts.push({ i, delta: P(t.amount) - P(alt), to: alt });
+        });
+        if (!opts.length || opts.length > 40) continue;
+        let reach = new Map([[0, []]]);
+        for (const o of opts) {
+          const next = new Map(reach);
+          for (const [sm, pick] of reach) { const ns = sm + o.delta; if (!next.has(ns) || next.get(ns).length > pick.length + 1) next.set(ns, pick.concat([o])); }
+          reach = next; if (reach.size > 400000) break;
+        }
+        const sol = reach.get(need);
+        if (!sol || sol.length > Math.max(3, rows.length / 3)) continue;   // only small, plausible adjustments
+        for (const o of sol) {
+          const t = rows[o.i];
+          if (o.undo) { t.amount = o.to; t.rupeeFix = false; t.readAs = undefined; }
+          else { t.readAs = t.amount; t.amount = Math.round(o.to * 100) / 100; t.rupeeFix = true; t.noDec = false; t.mismatch = false; }
+          rowFixes++;
+        }
+      }
+      if (rowFixes) warnings.push(`${rowFixes} more amount(s) adjusted so the rows add up exactly to the statement's totals.`);
+      if (!txns.some(t => t.noDec)) for (let k = warnings.length - 1; k >= 0; k--) if (/without a decimal point/.test(warnings[k])) warnings.splice(k, 1);
       if (cs.debit != null || cs.credit != null) tot = { debit: cs.debit, credit: cs.credit, source: [cs.dLabels.length && cs.dLabels.map(x => `"${x.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`).join(' + '), cs.cLabel && `"${cs.cLabel.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`].filter(Boolean).join(' and ') };
     }
     const bals = findBalances(allLines, isCard, opening, foundSums);
@@ -1215,7 +1297,7 @@ else if (typeof exports === 'object')
     return {
       diag: diagInfo,
       totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
-      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', balFix: !!t.balFix, readAs: t.readAs, dateGuess: !!t.dateGuess, how: t.how })),
+      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', balFix: !!(t.balFix || t.rupeeFix), readAs: t.readAs, readAsText: t.readAsText, dateGuess: !!t.dateGuess, how: t.how })),
       warnings, opening, lines: allLines
     };
   }
@@ -1228,7 +1310,7 @@ else if (typeof exports === 'object')
     ).join('  ')).join('\n');
   }
 
-  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals, findBalances, cardSummary, labelValuePairs };
+  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals, findBalances, cardSummary, labelValuePairs, candidates };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatementParser = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1620,12 +1702,14 @@ else if (typeof exports === 'object')
   let tab = 'dashboard';
   const TABS = [['dashboard', 'Dashboard'], ['txns', 'Transactions'], ['review', 'Review'], ['ca', 'For CA'], ['import', 'Import'], ['rules', 'Rules'], ['settings', 'Settings']];
   function render() {
+    if (typeof locked !== 'undefined' && locked) return;
     const nReview = S.txns.filter(t => !t.categoryId || t.unsure).length;
     $('#tabs').innerHTML = TABS.map(([id, name]) =>
       `<button class="tab ${tab === id ? 'on' : ''}" data-tab="${id}">${name}${id === 'review' && nReview ? ` <span class="badge">${nReview}</span>` : ''}</button>`).join('');
     const fn = { dashboard: renderDash, txns: renderTxns, review: renderReview, ca: renderCA, import: renderImport, rules: renderRules, settings: renderSettings }[tab];
     $('#main').innerHTML = fn();
     if (tab === 'import') wireDrop();
+    if (tab === 'settings') fillBioRow();
   }
   function go(t) { tab = t; render(); window.scrollTo(0, 0); }
 
@@ -1897,7 +1981,7 @@ else if (typeof exports === 'object')
       ${p.warnings.map(w => `<div class="warnbox">${h(w)}</div>`).join('')}
       <div class="tablewrap short"><table class="tx"><thead><tr><th><input type="checkbox" class="allChk" checked></th><th>Date</th><th>Description</th><th>Category guess</th><th class="num">Amount</th></tr></thead><tbody>
       ${p.rows.map((r, j) => `<tr data-r="${j}" class="${r.unsure || r.mismatch || r.dateGuess ? 'unsure' : ''} ${r.dup ? 'dup' : ''}"><td><input type="checkbox" class="rowChk" ${r.include ? 'checked' : ''}></td>
-        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${noteHtml(r)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.balFix ? ` <span class="tag warn" title="The scan read ${money(r.readAs, true)}, which didn't match the running balance. Corrected from the balances.">amount corrected (read ${money(r.readAs, true)})</span>` : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
+        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${noteHtml(r)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.balFix ? ` <span class="tag warn" title="The scan's reading didn't fit the statement; corrected.">amount corrected (scan read ${r.readAsText ? '“' + h(r.readAsText) + '”' : money(r.readAs, true)})</span>` : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
         <td class="muted">${r.categoryId ? h(cat(r.categoryId).name) : '<i>needs review</i>'}</td>
         <td class="num nowrap ${r.dir === 'credit' ? 'pos' : ''}"><button class="pDir">${r.dir === 'credit' ? '+' : '−'}</button>${money(r.amount, true)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -2082,7 +2166,7 @@ else if (typeof exports === 'object')
       const expect = T.card ? T.opening + out - inn : T.opening + inn - out;
       const d = Math.round((expect - T.closing) * 100) / 100;
       const eq = T.card ? `opening ${money(T.opening, true)} + spends − payments/credits` : `opening ${money(T.opening, true)} + money in − money out`;
-      if (Math.abs(d) >= 0.5) res.bad.push(`balances: ${eq} = ${money(expect, true)}, but the statement's ${T.card ? 'outstanding' : 'closing balance'} is ${money(T.closing, true)} (off by ${money(Math.abs(d), true)})`);
+      if (Math.abs(d) >= (T.card ? 1.0 : 0.5)) res.bad.push(`balances: ${eq} = ${money(expect, true)}, but the statement's ${T.card ? 'outstanding' : 'closing balance'} is ${money(T.closing, true)} (off by ${money(Math.abs(d), true)})`);
       res.checks.push(`balances (${eq} = ${T.card ? 'outstanding' : 'closing'} ${money(T.closing, true)})`);
     }
     return res;
@@ -2098,15 +2182,20 @@ else if (typeof exports === 'object')
   }
 
   /** Read a PDF's text. Falls back to text recognition when the PDF has no text, garbled text, or text the reader can't use. */
-  async function readPdf(file, type) {
+  async function readPdf(file, type, batch) {
     const data = new Uint8Array(await file.arrayBuffer());
     const task = pdfjsLib.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, stopAtErrors: false });
+    let triedBatch = false, lastPw = null;
     task.onPassword = (updatePassword, reason) => {
-      askPassword(file.name, reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then(pw => {
-        if (pw == null) { task.destroy(); } else updatePassword(pw);
+      // files picked together usually share a password: try the one already typed for this batch first
+      if (batch && batch.pw && !triedBatch) { triedBatch = true; lastPw = batch.pw; updatePassword(batch.pw); return; }
+      const wrong = reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD;
+      askPassword(file.name, wrong && !(triedBatch && lastPw === (batch && batch.pw)) , triedBatch && lastPw === (batch && batch.pw)).then(pw => {
+        if (pw == null) { task.destroy(); } else { lastPw = pw; updatePassword(pw); }
       });
     };
     const doc = await task.promise;
+    if (batch && lastPw) batch.pw = lastPw;   // kept only in memory for the rest of this batch
     try {
       const pages = [];
       for (let i = 1; i <= doc.numPages; i++) {
@@ -2160,12 +2249,13 @@ else if (typeof exports === 'object')
   async function handleFiles(files) {
     const a = acct(importAcct);
     if (!a) { toast('Create or pick an account first.', { error: true }); return; }
+    const batch = { pw: null };   // the password typed for this batch; forgotten when the batch is done
     for (const f of files) {
       if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { toast(`${f.name} isn't a PDF.`, { error: true }); continue; }
       toast(`Reading ${f.name}…`);
       importErrors = importErrors.filter(x => x.file !== f.name);
       try {
-        const pages = await readPdf(f, a.type === 'card' ? 'card' : 'bank');
+        const pages = await readPdf(f, a.type === 'card' ? 'card' : 'bank', batch);
         pending.push(buildPending(f.name, pages, a.id, a.type === 'card' ? 'card' : 'bank'));
         $('#toast').classList.add('hidden');
         render();
@@ -2340,6 +2430,7 @@ else if (typeof exports === 'object')
     const n = id => S.txns.filter(t => t.accountId === id).length;
     return `
       <div class="toolbar"><h2>Settings</h2></div>
+      ${lockSettingsHtml()}
       <section class="card"><h3>Accounts</h3>
         <table class="mini">${S.accounts.map(a => `<tr data-acct="${a.id}"><td><input class="acctName" value="${h(a.name)}"></td>
           <td><select class="acctType"><option value="bank" ${a.type === 'bank' ? 'selected' : ''}>Bank account</option><option value="card" ${a.type === 'card' ? 'selected' : ''}>Credit card</option><option value="other" ${a.type === 'other' ? 'selected' : ''}>Cash / wallet / other</option></select></td>
@@ -2390,10 +2481,10 @@ else if (typeof exports === 'object')
       m.onkeydown = e => { if (e.key === 'Enter') { const p = buttons.findIndex(b => b[2]); if (p >= 0) $(`[data-b="${p}"]`, m).click(); } if (e.key === 'Escape') $('[data-b="0"]', m).click(); };
     });
   }
-  function askPassword(name, wrong) {
+  function askPassword(name, wrong, batchDidntFit) {
     let pw = null;
     return modal(`<h3>🔐 ${h(name)} is password-protected</h3>
-      ${wrong ? '<p class="err">That password didn\'t work — try again.</p>' : '<p class="muted small">Indian banks often use DOB (DDMMYYYY), or the first 4 letters of your name + DOB. The password is only used here and not saved.</p>'}
+      ${batchDidntFit ? '<p class="muted small">The password you used for the previous file didn\'t open this one.</p>' : wrong ? '<p class="err">That password didn\'t work — try again.</p>' : '<p class="muted small">Indian banks often use DOB (DDMMYYYY), or the first 4 letters of your name + DOB. It\'s used only for the files you picked now and is never saved.</p>'}
       <input type="password" id="pwIn" autocomplete="off" placeholder="PDF password">`,
       [['Skip this file'], ['Open', () => { pw = $('#pwIn').value; }, true]]).then(i => i === 1 ? pw : null);
   }
@@ -2665,16 +2756,135 @@ else if (typeof exports === 'object')
     tip.style.left = x + 'px'; tip.style.top = (e.clientY + 16) + 'px';
   });
 
+
+  // ---------- App lock (PIN + Face ID / Touch ID) ----------
+  // A lock screen: the PIN is stored only as a salted PBKDF2 hash; Face ID uses the device's own authenticator (WebAuthn).
+  const b64 = u8 => btoa(String.fromCharCode(...new Uint8Array(u8)));
+  const unb64 = s2 => Uint8Array.from(atob(s2), c => c.charCodeAt(0));
+  let locked = false, hiddenAt = null, failCount = 0, coolUntil = 0;
+  const lockOn = () => !!(S.lock && S.lock.hash);
+  async function pinHash(pin, salt) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: 150000, hash: 'SHA-256' }, key, 256);
+    return b64(bits);
+  }
+  const canBio = async () => { try { return window.isSecureContext && /^https?:$/.test(location.protocol) && window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { return false; } };
+  async function bioRegister() {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Money Tracker' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'money-tracker', displayName: 'Money Tracker' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000 } });
+    return b64(cred.rawId);
+  }
+  async function bioCheck() {
+    const r = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: 'public-key', id: unb64(S.lock.cred) }], userVerification: 'required', timeout: 60000 } });
+    return !!r;
+  }
+  function showLock() {
+    locked = true; document.body.classList.add('locked');
+    const L = $('#lock');
+    L.innerHTML = `<div class="lockbox"><div class="lockicon">🔒</div><h2>Money Tracker is locked</h2>
+      <input id="pinIn" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="Enter PIN">
+      <button class="primary" id="pinGo">Unlock</button>
+      ${S.lock.cred ? '<button id="bioGo">Use Face ID / Touch ID</button>' : ''}
+      <p class="err small" id="pinMsg"></p>
+      <button class="link small" id="pinForgot">Forgot PIN?</button></div>`;
+    L.classList.remove('hidden');
+    setTimeout(() => { const i = $('#pinIn'); if (i && !S.lock.cred) i.focus(); }, 50);
+  }
+  function unlock() { locked = false; failCount = 0; document.body.classList.remove('locked'); $('#lock').classList.add('hidden'); $('#lock').innerHTML = ''; render(); }
+  async function tryPin() {
+    const msg = $('#pinMsg');
+    if (Date.now() < coolUntil) { msg.textContent = `Too many tries. Wait ${Math.ceil((coolUntil - Date.now()) / 1000)} s.`; return; }
+    const v = $('#pinIn').value;
+    if (await pinHash(v, S.lock.salt) === S.lock.hash) return unlock();
+    failCount++; $('#pinIn').value = '';
+    if (failCount >= 5) { coolUntil = Date.now() + 30000 * Math.pow(2, failCount - 5); msg.textContent = 'Wrong PIN. Too many tries — wait 30 seconds.'; }
+    else msg.textContent = 'Wrong PIN.';
+  }
+  document.addEventListener('click', e => {
+    if (!locked) return;
+    const id = e.target.id;
+    if (id === 'pinGo') tryPin();
+    if (id === 'bioGo') bioCheck().then(ok => ok && unlock()).catch(() => { $('#pinMsg').textContent = 'Face ID / Touch ID didn\'t work — use your PIN.'; });
+    if (id === 'pinForgot') modal(`<h3>Forgot your PIN?</h3><p>The PIN can't be recovered. To get back in, erase this app's data on this device, then restore your latest backup (Settings → Restore backup).</p>`,
+      [['Cancel'], ['Erase all data', () => { if (confirm('Erase ALL data in Money Tracker on this device? Only a backup can bring it back.')) { localStorage.removeItem(KEY); location.reload(); } }]]);
+  }, true);
+  document.addEventListener('keydown', e => { if (locked && e.key === 'Enter' && e.target.id === 'pinIn') tryPin(); }, true);
+  // Hide the screen in the app switcher, and lock again after being away
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); document.body.classList.add('veiled'); }
+    else {
+      document.body.classList.remove('veiled');
+      const after = (S.lock && S.lock.after != null ? S.lock.after : 60) * 1000;
+      if (lockOn() && !locked && hiddenAt && Date.now() - hiddenAt >= after) showLock();
+    }
+  });
+  window.addEventListener('pagehide', () => document.body.classList.add('veiled'));
+  window.addEventListener('pageshow', () => document.body.classList.remove('veiled'));
+
+  function lockSettingsHtml() {
+    const on = lockOn();
+    return `<section class="card"><h3>App lock</h3>
+      ${on ? `<p>🔒 Locked with a PIN${S.lock.cred ? ' and Face ID / Touch ID' : ''}. It locks every time you open the app${S.lock.after === 0 ? ' and whenever you switch away' : ` and when you come back after ${S.lock.after / 60} minute${S.lock.after === 60 ? '' : 's'}`}.</p>
+        <div class="formrow"><label>Lock again after</label><select id="lockAfter">${[[0, 'immediately'], [60, '1 minute'], [300, '5 minutes']].map(([v, l]) => `<option value="${v}" ${S.lock.after === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button id="lockNow">Lock now</button></div>
+        <div class="formrow" id="bioRow"></div>
+        <div class="formrow"><button id="pinChange">Change PIN</button><button class="danger" id="pinRemove">Turn off app lock</button></div>`
+      : `<p class="muted small">Ask for a PIN (and Face ID / Touch ID where available) whenever the app is opened. The PIN is never stored — only a scrambled fingerprint of it. If you forget it, the only way back in is to erase the app's data and restore a backup.</p>
+        <button class="primary" id="pinSet">Set a PIN</button>`}
+      <p class="muted small">This is a lock screen: it stops someone using your unlocked phone from opening the app. The app also hides its screen in the app switcher.</p></section>`;
+  }
+  async function fillBioRow() {
+    const row = $('#bioRow'); if (!row) return;
+    if (!(await canBio())) { row.innerHTML = '<span class="muted small">Face ID / Touch ID is available when the app is installed from its web address (not on the laptop file).</span>'; return; }
+    row.innerHTML = S.lock.cred ? '<span>Face ID / Touch ID: on</span><button id="bioOff">Turn off</button>' : '<button id="bioOn">Also unlock with Face ID / Touch ID</button>';
+  }
+  function askNewPin() {
+    let pin = null;
+    return modal(`<h3>Set a PIN</h3><p class="muted small">4 to 8 digits. You'll need it to open the app.</p>
+      <input id="np1" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="New PIN" style="width:100%;margin:6px 0">
+      <input id="np2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="Repeat PIN" style="width:100%"><p class="err small" id="npMsg"></p>`,
+      [['Cancel'], ['Save', () => {
+        const a2 = $('#np1').value, b2 = $('#np2').value;
+        if (!/^\d{4,8}$/.test(a2)) { $('#npMsg').textContent = 'Use 4 to 8 digits.'; return false; }
+        if (a2 !== b2) { $('#npMsg').textContent = "The two PINs don't match."; return false; }
+        pin = a2;
+      }, true]]).then(() => pin);
+  }
+  function askCurrentPin() {
+    let pin = null;
+    return modal(`<h3>Enter your current PIN</h3><input id="cp" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" style="width:100%"><p class="err small" id="cpMsg"></p>`,
+      [['Cancel'], ['OK', () => { pin = $('#cp').value; }, true]]).then(async () => pin != null && await pinHash(pin, S.lock.salt) === S.lock.hash);
+  }
+  async function setPin(pin) {
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    S.lock = Object.assign({ after: 60 }, S.lock || {}, { salt, hash: await pinHash(pin, salt) });
+    save();
+  }
+  document.addEventListener('click', async e => {
+    const id = e.target.id; if (locked) return;
+    if (id === 'pinSet') { const p2 = await askNewPin(); if (p2) { await setPin(p2); render(); toast('App lock is on.'); if (await canBio()) toast('App lock is on. You can also turn on Face ID / Touch ID below.'); } }
+    if (id === 'pinChange') { if (!(await askCurrentPin())) return toast('That PIN is not right.', { error: true }); const p2 = await askNewPin(); if (p2) { await setPin(p2); render(); toast('PIN changed.'); } }
+    if (id === 'pinRemove') { if (!(await askCurrentPin())) return toast('That PIN is not right.', { error: true }); delete S.lock; save(); render(); toast('App lock is off.'); }
+    if (id === 'lockNow') showLock();
+    if (id === 'bioOn') { try { S.lock.cred = await bioRegister(); save(); render(); toast('Face ID / Touch ID is on.'); } catch (err) { toast("Couldn't set up Face ID / Touch ID on this device.", { error: true }); } }
+    if (id === 'bioOff') { delete S.lock.cred; save(); render(); toast('Face ID / Touch ID is off. The PIN still works.'); }
+  });
+  document.addEventListener('change', e => { if (e.target.id === 'lockAfter') { S.lock.after = +e.target.value; save(); render(); } });
+
   // expose for testing
   for (const t of S.txns) t.mkey = merchantKey(t.desc);
   if (S._reapply) { delete S._reapply; applyRules(); linkTransfers(); save(); }
   window.__mt = { get state() { return S; }, render };
-  render();
+  if (lockOn()) showLock(); else render();
 })();
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-0154';
+window.APP_VERSION = '2026.11.30-0244';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
