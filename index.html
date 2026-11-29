@@ -172,7 +172,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.29-2248';</script>
+<script>window.APP_VERSION = '2026.11.29-2307';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -745,7 +745,7 @@ else if (typeof exports === 'object')
     return { txns, opening, fromBal, dateGuess };
   }
 
-  const RE_TOT_SKIP = /opening|outstanding|balance|due|limit|minimum|previous|available|reward|points|cash/i;
+  const RE_TOT_SKIP = /opening|outstanding|balance|due|limit|minimum|previous|available|reward|points|cash|investment|borrowing|relationship|deposits?\s+and|net\s+worth/i;
   const RE_TOT_CR = /payment|credit|refund|deposit|paid\s*in|receipt/i;
   const RE_TOT_DR = /purchase|charge|debit|spend|withdraw|paid\s*out|fee/i;
   /** Read the statement's own totals (money out / money in), if it prints them. */
@@ -761,17 +761,15 @@ else if (typeof exports === 'object')
       const L = allLines[i];
       const hd = findHeader(L); if (hd) { header = hd; continue; }
       const amtCells = L.cells.filter(c => parseAmount(c.text));
-      // 1) "Transaction Totals  1,234.00  5,678.00" under the Deposits / Withdrawals columns
-      if (amtCells.length && /transaction\s+totals?|^totals?\s*$|^total\s+(debits?|credits?|withdrawals?|deposits?)\b/i.test(L.cells[0].text)) {
-        const label = L.cells[0].text;
-        if (header) for (const c of amtCells) {
-          const col = nearestCol(c, header), v = parseAmount(c.text).value;
-          if (col === 'debit' && tt.debit == null) tt.debit = v;
-          if (col === 'credit' && tt.credit == null) tt.credit = v;
-        } else if (amtCells.length === 1) {
-          const v = parseAmount(amtCells[0].text).value;
-          if (/debit|withdraw/i.test(label) && tt.debit == null) tt.debit = v;
-          if (/credit|deposit/i.test(label) && tt.credit == null) tt.credit = v;
+      // 1) "Transaction Totals  1,234.00  5,678.00" inside the transaction table, under the Deposits / Withdrawals columns.
+      //    Only exact labels: "Total Deposits and Investments" / "Total Borrowings" etc. are balances, not period totals.
+      const label0 = L.cells[0].text.trim();
+      if (amtCells.length && header && /^(transaction\s+totals?|totals?|grand\s+total|total\s+(debits?|credits?|withdrawals?|deposits?|debits?\s*\/\s*credits?))\s*[:.]?$/i.test(label0)) {
+        for (const c of amtCells) {
+          const col = nearestCol(c, header), hc = header[col], v = parseAmount(c.text).value;
+          if (!hc || Math.min(Math.abs(c.x + c.w / 2 - hc.center), Math.abs(c.x + c.w - hc.right)) > 45) continue;
+          if (col === 'debit' && tt.debit == null) { tt.debit = v; tt.source = label0; }
+          if (col === 'credit' && tt.credit == null) { tt.credit = v; tt.source = label0; }
         }
         continue;
       }
@@ -789,14 +787,16 @@ else if (typeof exports === 'object')
         if (!label || RE_TOT_SKIP.test(label) || /\(\s*(dr|cr)\s*=/i.test(label)) continue;
         const val = parseAmount(v.text).value;
         if (balances.has(val)) continue;
-        if (RE_TOT_CR.test(label) && st.credit == null) st.credit = val;
-        else if (RE_TOT_DR.test(label) && st.debit == null) st.debit = val;
+        if (RE_TOT_CR.test(label) && st.credit == null) { st.credit = val; st.cSource = label; }
+        else if (RE_TOT_DR.test(label) && st.debit == null) { st.debit = val; st.dSource = label; }
       }
     }
     const pick = tt.debit != null || tt.credit != null ? tt : st;
     if (pick.debit == null && pick.credit == null) return null;
-    if (pick === st && pick.debit != null && pick.debit === pick.credit) return null;   // same figure on both sides: not trustworthy
-    return { debit: pick.debit, credit: pick.credit };
+    if (pick.debit != null && pick.debit === pick.credit) return null;   // same figure on both sides: not trustworthy
+    const clean = t => String(t || '').replace(/\s+/g, ' ').replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '').trim();
+    const source = pick === tt ? clean(tt.source) : [st.dSource && `"${clean(st.dSource)}"`, st.cSource && `"${clean(st.cSource)}"`].filter(Boolean).join(' and ');
+    return { debit: pick.debit, credit: pick.credit, source: pick === tt ? `"${source}"` : source };
   }
 
   /**
@@ -1835,8 +1835,9 @@ else if (typeof exports === 'object')
     const bad = [];
     if (im.totals.debit != null && Math.abs(out - im.totals.debit) >= 0.5) bad.push(`money out ${money(out, true)} vs statement ${money(im.totals.debit, true)}`);
     if (im.totals.credit != null && Math.abs(inn - im.totals.credit) >= 0.5) bad.push(`money in ${money(inn, true)} vs statement ${money(im.totals.credit, true)}`);
-    return bad.length ? `<span class="err">⚠ Doesn't match: ${h(bad.join('; '))}${im.unticked ? ` (you unticked ${im.unticked} row${im.unticked > 1 ? 's' : ''} at import)` : ''}</span>`
-      : '<span class="pos">✓ Matches the statement\'s totals</span>';
+    const src = im.totals.source ? `<br><span class="muted">Statement totals taken from its ${h(im.totals.source)} ${/ and /.test(im.totals.source) ? 'lines' : 'line'}.</span>` : '';
+    return (bad.length ? `<span class="err">⚠ Doesn't match: ${h(bad.join('; '))}${im.unticked ? ` (you unticked ${im.unticked} row${im.unticked > 1 ? 's' : ''} at import)` : ''}</span>`
+      : '<span class="pos">✓ Matches the statement\'s totals</span>') + src;
   }
 
   /** Compare what was read with the totals printed on the statement. */
@@ -1848,9 +1849,9 @@ else if (typeof exports === 'object')
     const parts = [], bad = [];
     if (T.debit != null) { const d = Math.round((out - T.debit) * 100) / 100; parts.push(`money out ${money(T.debit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money out: the app found ${money(out, true)}, statement says ${money(T.debit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
     if (T.credit != null) { const d = Math.round((inn - T.credit) * 100) / 100; parts.push(`money in ${money(T.credit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money in: the app found ${money(inn, true)}, statement says ${money(T.credit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
-    return bad.length
+    return (bad.length
       ? `<div class="warnbox"><b>⚠ Doesn't match the statement's totals.</b><br>${bad.map(h).join('<br>')}<br><span class="small">A row may be missing or have the wrong amount, or money in/out the wrong way round. Fix it with the +/− buttons or untick extra rows, and this check updates. Rows marked "check …" are the likely culprits.</span></div>`
-      : `<p class="okline">✓ Matches the statement's totals (${parts.join(' · ')}).</p>`;
+      : `<p class="okline">✓ Matches the statement's totals (${parts.join(' · ')}).</p>`) + (T.source ? `<p class="muted small" style="margin-top:-6px">Totals read from the statement's ${h(T.source)} ${/ and /.test(T.source) ? 'lines' : 'line'}.</p>` : '');
   }
 
   async function readPdf(file) {
@@ -2325,7 +2326,7 @@ else if (typeof exports === 'object')
         im.totals = r.totals || null; im.checked = true; im.ocr = !!pages.ocr;
         if (f.name !== im.file) im.recheckedWith = f.name;
         save(); render();
-        const res = importCheck(im).replace(/<[^>]+>/g, '');
+        const res = importCheck(im).split('<br>')[0].replace(/<[^>]+>/g, '');
         toast(r.totals ? `Re-checked: ${res}` : 'Re-checked: this statement has no totals the app could read.', { error: /⚠/.test(res) });
       }).catch(e => toast(`Couldn't read ${f.name}: ${e.message || e}`, { error: true }));
       return;
@@ -2397,7 +2398,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.29-2248';
+window.APP_VERSION = '2026.11.29-2307';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
