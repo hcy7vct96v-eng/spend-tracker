@@ -109,6 +109,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 
 .imp { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); word-break:break-word; }
 .imp:last-child { border-bottom:0; }
+.appver { text-align:center; color:var(--text2); font-size:12px; margin:22px 0 8px; } .appver button { font-size:12px; min-height:0; padding:2px 6px; color:var(--text2); }
 .cag { border-top:1px solid var(--line); padding:8px 0; } .cag:first-of-type { border-top:0; }
 .cagh { display:flex; align-items:center; gap:10px; } .cagh .caToggle { text-decoration:none; color:var(--text); font-weight:550; text-align:left; } .cagh .muted { margin-left:auto; white-space:nowrap; } .cagh b { white-space:nowrap; } .cagh b { min-width:110px; }
 .cahint { margin:2px 0 4px 18px; }
@@ -170,6 +171,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
+<script>window.APP_VERSION = '2026.11.29-2219';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -2085,7 +2087,8 @@ else if (typeof exports === 'object')
           <label class="btn">Restore backup<input type="file" id="importJson" accept=".json,application/json" hidden></label>
           <button id="exportCsv">Export everything (.csv, for you)</button>
           <button class="danger" id="wipe">Erase everything</button></div>
-        <p class="muted small">🔒 This file includes a Content-Security-Policy with <code>connect-src 'none'</code>: the browser refuses any network request it might try to make. It works with Wi-Fi turned off.</p></section>`;
+        <p class="muted small">🔒 This file includes a Content-Security-Policy with <code>connect-src 'none'</code>: the browser refuses any network request it might try to make. It works with Wi-Fi turned off.</p></section>
+      <p class="appver">Money Tracker · version ${h(window.APP_VERSION || '?')}${/^https?:$/.test(location.protocol) ? ` · <button class="link" id="checkUpdate">check for updates</button>` : ''}</p>`;
   }
   function download(name, text, type) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
@@ -2266,6 +2269,12 @@ else if (typeof exports === 'object')
       for (const t of S.txns) if (t.categoryId === c.id) { t.categoryId = null; t.catBy = null; }
       applyRules(); save(); return render();
     }
+    if (el.id === 'checkUpdate') {
+      toast('Checking for a newer version…');
+      const reg = window.__swReg;
+      (reg ? reg.update() : Promise.resolve()).catch(() => {}).finally(() => setTimeout(() => location.reload(), 800));
+      return;
+    }
     if (el.id === 'exportJson') return download(`money-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(S, null, 1), 'application/json');
     if (el.id === 'exportCsv') {
       const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
@@ -2349,7 +2358,12 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.APP_VERSION = '2026.11.29-2219';
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && navigator.serviceWorker.controller) { reloaded = true; location.reload(); } });
+}
 </script>
 </body>
 </html>
