@@ -108,6 +108,11 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 
 .imp { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); word-break:break-word; }
 .imp:last-child { border-bottom:0; }
+.cag { border-top:1px solid var(--line); padding:8px 0; } .cag:first-of-type { border-top:0; }
+.cagh { display:flex; align-items:center; gap:10px; } .cagh .caToggle { text-decoration:none; color:var(--text); font-weight:550; text-align:left; } .cagh .muted { margin-left:auto; white-space:nowrap; } .cagh b { white-space:nowrap; } .cagh b { min-width:110px; }
+.cahint { margin:2px 0 4px 18px; }
+.catx { margin:6px 0 4px; } .catx td.desc { word-break:break-word; } .catx select { max-width:220px; font-size:13px; }
+.cats select { max-width:200px; font-size:13px; }
 .imp button { flex-shrink:0; white-space:nowrap; }
 /* ---------- phone ---------- */
 @media (max-width: 760px) {
@@ -149,6 +154,10 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
   .drop { padding:22px 12px; }
   .mini td { font-size:14px; }
   .mini input, .mini select { width:100%; }
+  .cats tr { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:8px 0; border-bottom:1px solid var(--line); } .cats td { border:0; padding:0; } .cats select { max-width:none; }
+  .catx tr { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; padding:8px 0; border-bottom:1px solid var(--line); } .catx td { border:0; padding:0; }
+  .catx td.desc { grid-column:1 / -1; grid-row:1; } .catx td:last-child { grid-column:1 / -1; } .catx select { max-width:none; }
+  .cagh b { min-width:0; }
   .pbtns { width:100%; display:flex; gap:8px; } .pbtns button { flex:1; }
 }
 </style>
@@ -500,25 +509,65 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
 (function (root) {
   'use strict';
 
+  // Groups your CA works with, organised by income-tax head. `head` decides where a group shows in the report.
+  const TAX_GROUPS = [
+    ['prof', 'Professional receipts', 'income', 'Profession', 'Fees from the hospital and other professional work. Banks show the amount after TDS — your CA takes the gross figure from AIS / Form 26AS.'],
+    ['rent_in', 'Rent received', 'income', 'House property', ''],
+    ['int_sb', 'Interest – savings account', 'income', 'Other sources', ''],
+    ['int_fd', 'Interest – FD / RD / bonds', 'income', 'Other sources', ''],
+    ['div', 'Dividends', 'income', 'Other sources', ''],
+    ['inv_redeem', 'Investments sold / redeemed (proceeds)', 'income', 'Capital gains', 'This is sale money, not profit. Your CA computes gains from the capital-gains statement (broker / CAMS / KFintech).'],
+    ['other_inc', 'Other income', 'income', 'Other sources', ''],
+    ['not_income', 'Refunds & reimbursements (not income)', 'income', 'Not taxable', ''],
+    ['pe_equip', 'Medical equipment & instruments', 'expense', 'Professional expenses', ''],
+    ['pe_cme', 'CME, conferences, journals & books', 'expense', 'Professional expenses', ''],
+    ['pe_member', 'Registration, memberships & licences', 'expense', 'Professional expenses', ''],
+    ['pe_indem', 'Professional indemnity insurance', 'expense', 'Professional expenses', ''],
+    ['pe_travel', 'Professional travel & conveyance', 'expense', 'Professional expenses', ''],
+    ['pe_phone', 'Phone & internet (work share)', 'expense', 'Professional expenses', ''],
+    ['pe_staff', 'Assistant / staff payments', 'expense', 'Professional expenses', ''],
+    ['pe_other', 'Other professional expenses (incl. CA fees)', 'expense', 'Professional expenses', ''],
+    ['hp_tax', 'Property / municipal tax (rented property)', 'expense', 'House property', ''],
+    ['hp_int', 'Home-loan interest (rented property)', 'expense', 'House property', ''],
+    ['d_80c', 'PPF, ELSS, LIC, EPF, tuition, home-loan principal', 'expense', 'Deductions (old regime)', ''],
+    ['d_80d', 'Health insurance premiums', 'expense', 'Deductions (old regime)', ''],
+    ['d_nps', 'NPS (own contribution)', 'expense', 'Deductions (old regime)', ''],
+    ['d_80g', 'Donations to charity', 'expense', 'Deductions (old regime)', ''],
+    ['d_80e', 'Education-loan interest', 'expense', 'Deductions (old regime)', ''],
+    ['tax_paid', 'Advance tax / self-assessment tax paid', 'expense', 'Taxes paid', ''],
+    ['inv_buy', 'Investments made (MF, stocks, FD, gold)', 'expense', 'Investments', 'Not an expense — shown so your CA can match purchases.'],
+    ['personal', 'Personal – not deductible', 'expense', 'Personal', ''],
+    ['ignore', 'Transfers between own accounts', 'any', 'Ignore', ''],
+  ].map(([id, name, kind, head, hint]) => ({ id, name, kind, head, hint }));
+  const HEAD_ORDER = ['Profession', 'House property', 'Other sources', 'Capital gains', 'Not taxable', 'Professional expenses', 'Deductions (old regime)', 'Taxes paid', 'Investments', 'Personal', 'Ignore'];
+
+  // [id, name, type, CA group for money out, CA group for money in (optional)]
   const DEFAULT_CATEGORIES = [
-    ['food', 'Food & Dining', 'expense', '#e8743b'], ['groceries', 'Groceries', 'expense', '#19a979'],
-    ['shopping', 'Shopping', 'expense', '#ed4a7b'], ['transport', 'Transport', 'expense', '#945ecf'],
-    ['fuel', 'Fuel', 'expense', '#c27c0e'], ['travel', 'Travel', 'expense', '#13a4b4'],
-    ['bills', 'Bills & Utilities', 'expense', '#525df4'], ['mobile', 'Mobile & Internet', 'expense', '#6e8cd9'],
-    ['rent', 'Rent & Housing', 'expense', '#bf399e'], ['health', 'Health', 'expense', '#d9534f'],
-    ['entertainment', 'Entertainment', 'expense', '#f0a30a'], ['subscriptions', 'Subscriptions', 'expense', '#8e6c8a'],
-    ['education', 'Education', 'expense', '#3b8ea5'], ['personal', 'Personal Care', 'expense', '#c06c84'],
-    ['insurance', 'Insurance', 'expense', '#5b7c99'], ['emi', 'EMI & Loans', 'expense', '#8d6e63'],
-    ['fees', 'Fees & Charges', 'expense', '#9e9e9e'], ['cash', 'Cash Withdrawal', 'expense', '#78909c'],
-    ['gifts', 'Gifts & Donations', 'expense', '#ab47bc'], ['tax', 'Taxes', 'expense', '#607d8b'],
-    ['family', 'Family & Friends', 'expense', '#ff8a65'], ['other', 'Other Expense', 'expense', '#bdbdbd'],
-    ['salary', 'Salary', 'income', '#2e7d32'], ['interest', 'Interest & Dividends', 'income', '#43a047'],
-    ['refund', 'Refunds & Cashback', 'income', '#66bb6a'], ['otherinc', 'Other Income', 'income', '#81c784'],
-    ['ccpay', 'Credit Card Payment', 'transfer', '#90a4ae'], ['self', 'Self Transfer', 'transfer', '#b0bec5'],
-    ['mf', 'Mutual Funds', 'investment', '#1565c0'], ['stocks', 'Stocks', 'investment', '#1e88e5'],
-    ['ppf', 'PPF / NPS / EPF', 'investment', '#42a5f5'], ['fd', 'FD / RD', 'investment', '#64b5f6'],
-    ['gold', 'Gold', 'investment', '#fbc02d'],
-  ].map(([id, name, type, color]) => ({ id, name, type, color }));
+    ['food', 'Food & Dining', 'expense', 'personal'], ['groceries', 'Groceries', 'expense', 'personal'],
+    ['shopping', 'Shopping', 'expense', 'personal'], ['transport', 'Transport', 'expense', 'personal'],
+    ['fuel', 'Fuel', 'expense', 'personal'], ['travel', 'Travel', 'expense', 'personal'],
+    ['bills', 'Bills & Utilities', 'expense', 'personal'], ['mobile', 'Mobile & Internet', 'expense', 'personal'],
+    ['rent', 'Rent & Housing', 'expense', 'personal'], ['health', 'Health', 'expense', 'personal'],
+    ['entertainment', 'Entertainment', 'expense', 'personal'], ['subscriptions', 'Subscriptions', 'expense', 'personal'],
+    ['education', 'Education', 'expense', 'personal'], ['personal', 'Personal Care', 'expense', 'personal'],
+    ['insurance', 'Insurance – other (car, home)', 'expense', 'personal'], ['ins_health', 'Health Insurance', 'expense', 'd_80d'],
+    ['ins_life', 'Life Insurance', 'expense', 'd_80c'], ['emi', 'EMI & Loans', 'expense', 'personal'],
+    ['fees', 'Fees & Charges', 'expense', 'personal'], ['cash', 'Cash Withdrawal', 'expense', 'personal'],
+    ['gifts', 'Gifts', 'expense', 'personal'], ['donation', 'Donations', 'expense', 'd_80g'],
+    ['tax', 'Income Tax Paid', 'expense', 'tax_paid'], ['proptax', 'Property Tax', 'expense', 'hp_tax'],
+    ['family', 'Family & Friends', 'expense', 'personal'], ['other', 'Other Expense', 'expense', 'personal'],
+    ['prof_equip', 'Work: Equipment & Instruments', 'expense', 'pe_equip'], ['prof_cme', 'Work: CME, Conferences & Journals', 'expense', 'pe_cme'],
+    ['prof_member', 'Work: Memberships & Registration', 'expense', 'pe_member'], ['prof_indem', 'Work: Indemnity Insurance', 'expense', 'pe_indem'],
+    ['prof_other', 'Work: Other Expenses', 'expense', 'pe_other'],
+    ['salary', 'Professional Fees / Salary', 'income', 'prof', 'prof'], ['rentinc', 'Rent Received', 'income', 'rent_in', 'rent_in'],
+    ['interest', 'Interest – Savings', 'income', 'int_sb', 'int_sb'], ['int_fd', 'Interest – FD / RD', 'income', 'int_fd', 'int_fd'],
+    ['dividend', 'Dividends', 'income', 'div', 'div'],
+    ['refund', 'Refunds & Cashback', 'income', 'not_income', 'not_income'], ['otherinc', 'Other Income', 'income', 'other_inc', 'other_inc'],
+    ['ccpay', 'Credit Card Payment', 'transfer', 'ignore', 'ignore'], ['self', 'Self Transfer', 'transfer', 'ignore', 'ignore'],
+    ['mf', 'Mutual Funds', 'investment', 'inv_buy', 'inv_redeem'], ['stocks', 'Stocks', 'investment', 'inv_buy', 'inv_redeem'],
+    ['ppf', 'PPF / EPF', 'investment', 'd_80c', 'inv_redeem'], ['nps', 'NPS', 'investment', 'd_nps', 'inv_redeem'],
+    ['fd', 'FD / RD', 'investment', 'inv_buy', 'inv_redeem'], ['gold', 'Gold', 'investment', 'inv_buy', 'inv_redeem'],
+  ].map(([id, name, type, taxOut, taxIn]) => ({ id, name, type, taxOut, taxIn: taxIn || (type === 'expense' ? 'not_income' : taxOut) }));
 
   // [pattern, categoryId, dir?]  dir: 'debit'|'credit' restricts the rule.
   const BUILTIN = [
@@ -530,12 +579,15 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
     ['bse limited', 'mf'], ['bse star', 'mf'], ['iccl', 'mf'], ['indian clearing', 'mf'], ['mutual fund', 'mf'], ['sip', 'mf', 'debit'],
     ['groww', 'mf'], ['kuvera', 'mf'], ['paytm money', 'mf'], ['coin by zerodha', 'mf'], ['camsonline', 'mf'], ['kfintech', 'mf'],
     ['zerodha', 'stocks'], ['upstox', 'stocks'], ['angel one', 'stocks'], ['nse clearing', 'stocks'], ['indmoney', 'stocks'], ['dhan', 'stocks'],
-    ['ppf', 'ppf'], ['nps', 'ppf'], ['sukanya', 'ppf'], ['epf', 'ppf'],
+    ['ppf', 'ppf'], ['nps', 'nps'], ['nps trust', 'nps'], ['protean', 'nps'], ['sukanya', 'ppf'], ['epf', 'ppf'], ['elss', 'mf'],
     ['fixed deposit', 'fd'], ['fd booked', 'fd'], ['recurring deposit', 'fd'], ['rd installment', 'fd'],
     ['sovereign gold', 'gold'], ['digital gold', 'gold'], ['safegold', 'gold'], ['augmont', 'gold'],
     // income
-    ['salary', 'salary', 'credit'], ['sal cr', 'salary', 'credit'], ['payroll', 'salary', 'credit'],
-    ['interest', 'interest', 'credit'], ['int.pd', 'interest', 'credit'], ['int pd', 'interest', 'credit'], ['dividend', 'interest', 'credit'], ['ach c-', 'interest', 'credit'],
+    ['salary', 'salary', 'credit'], ['sal cr', 'salary', 'credit'], ['payroll', 'salary', 'credit'], ['professional fee', 'salary', 'credit'], ['prof fee', 'salary', 'credit'],
+    ['consultancy', 'salary', 'credit'], ['consultation fee', 'salary', 'credit'], ['hospital', 'salary', 'credit'], ['hospitals', 'salary', 'credit'], ['healthcare', 'salary', 'credit'], ['medical college', 'salary', 'credit'],
+    ['rent', 'rentinc', 'credit'], ['rental', 'rentinc', 'credit'],
+    ['interest', 'interest', 'credit'], ['int.pd', 'interest', 'credit'], ['int pd', 'interest', 'credit'], ['dividend', 'dividend', 'credit'], ['div', 'dividend', 'credit'], ['ach c-', 'dividend', 'credit'],
+    ['fd int', 'int_fd', 'credit'], ['int on fd', 'int_fd', 'credit'], ['td int', 'int_fd', 'credit'], ['deposit interest', 'int_fd', 'credit'], ['rd int', 'int_fd', 'credit'], ['term deposit', 'int_fd', 'credit'],
     ['refund', 'refund', 'credit'], ['reversal', 'refund', 'credit'], ['cashback', 'refund', 'credit'], ['waiver', 'refund', 'credit'], ['rev-', 'refund', 'credit'],
     // food
     ['swiggy', 'food'], ['zomato', 'food'], ['dominos', 'food'], ["domino's", 'food'], ['mcdonald', 'food'], ['starbucks', 'food'], ['kfc', 'food'],
@@ -573,16 +625,21 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
     ['apollo', 'health'], ['pharmeasy', 'health'], ['1mg', 'health'], ['netmeds', 'health'], ['medplus', 'health'], ['pharmacy', 'health'], ['chemist', 'health'],
     ['medical', 'health'], ['hospital', 'health'], ['clinic', 'health'], ['diagnostic', 'health'], ['practo', 'health'], ['cult.fit', 'health'], ['cultfit', 'health'], ['gym', 'health'],
     ['salon', 'personal'], ['urban company', 'personal'], ['lakme', 'personal'], ['barber', 'personal'],
-    ['lic', 'insurance'], ['insurance', 'insurance'], ['policybazaar', 'insurance'], ['hdfc ergo', 'insurance'], ['icici lombard', 'insurance'], ['star health', 'insurance'],
-    ['acko', 'insurance'], ['digit insurance', 'insurance'], ['max life', 'insurance'], ['tata aia', 'insurance'],
+    ['lic', 'ins_life'], ['life insurance', 'ins_life'], ['max life', 'ins_life'], ['tata aia', 'ins_life'], ['hdfc life', 'ins_life'], ['sbi life', 'ins_life'], ['icici pru', 'ins_life'], ['bajaj allianz life', 'ins_life'],
+    ['insurance', 'insurance'], ['policybazaar', 'insurance'], ['acko', 'insurance'], ['digit insurance', 'insurance'],
+    ['star health', 'ins_health'], ['health insurance', 'ins_health'], ['niva bupa', 'ins_health'], ['care health', 'ins_health'], ['hdfc ergo', 'ins_health'], ['icici lombard', 'ins_health'], ['aditya birla health', 'ins_health'], ['mediclaim', 'ins_health'],
+    ['indemnity', 'prof_indem'], ['medical council', 'prof_member'], ['nmc', 'prof_member'], ['indian medical association', 'prof_member'], ['ima ', 'prof_member'], ['membership', 'prof_member'],
+    ['conference', 'prof_cme'], ['cme', 'prof_cme'], ['elsevier', 'prof_cme'], ['springer', 'prof_cme'], ['wiley', 'prof_cme'], ['lippincott', 'prof_cme'], ['uptodate', 'prof_cme'], ['medscape', 'prof_cme'], ['jaypee', 'prof_cme'],
+    ['surgical', 'prof_equip'], ['stethoscope', 'prof_equip'], ['littmann', 'prof_equip'], ['medical equipment', 'prof_equip'], ['smart medical', 'prof_equip'],
     ['school', 'education'], ['college', 'education'], ['university', 'education'], ['udemy', 'education'], ['coursera', 'education'], ['byju', 'education'], ['tuition', 'education'],
     // loans / fees / cash / tax / gifts
     ['emi', 'emi'], ['loan', 'emi'], ['bajaj finance', 'emi'], ['home loan', 'emi'],
     ['annual fee', 'fees'], ['late fee', 'fees'], ['late payment', 'fees'], ['finance charge', 'fees'], ['igst', 'fees'], ['cgst', 'fees'], ['sgst', 'fees'],
     ['gst on', 'fees'], ['charges', 'fees'], ['chrg', 'fees'], ['sms alert', 'fees'], ['amc', 'fees'], ['markup', 'fees'], ['surcharge', 'fees', 'debit'],
     ['nwd', 'cash'], ['atw', 'cash'], ['atm', 'cash'], ['cash wdl', 'cash'], ['cash withdrawal', 'cash'], ['eaw', 'cash'],
-    ['income tax', 'tax'], ['tin-nsdl', 'tax'], ['advance tax', 'tax'], ['gst payment', 'tax'], ['property tax', 'tax'],
-    ['donation', 'gifts'], ['temple', 'gifts'], ['giveindia', 'gifts'], ['ketto', 'gifts'],
+    ['income tax', 'tax'], ['tin-nsdl', 'tax'], ['advance tax', 'tax'], ['self assessment', 'tax'], ['cbdt', 'tax'], ['tax payment', 'tax'], ['e-pay tax', 'tax'], ['gst payment', 'tax'],
+    ['property tax', 'proptax'], ['municipal', 'proptax'], ['bbmp', 'proptax'], ['mcgm', 'proptax'], ['ghmc', 'proptax'], ['nagar nigam', 'proptax'], ['corporation tax', 'proptax'],
+    ['donation', 'donation'], ['temple', 'donation'], ['giveindia', 'donation'], ['ketto', 'donation'], ['trust', 'donation', 'debit'], ['foundation', 'donation', 'debit'], ['pm cares', 'donation'], ['gift', 'gifts'], ['ferns n petals', 'gifts'], ['igp', 'gifts'],
   ].map(([pattern, categoryId, dir], i) => ({ id: 'b' + i, pattern, categoryId, dir: dir || 'any', builtin: true }));
 
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -642,7 +699,7 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
     return words.slice(0, 2).join(' ') || s.slice(0, 20) || '?';
   }
 
-  const api = { DEFAULT_CATEGORIES, BUILTIN, categorize, merchantKey, ruleMatches };
+  const api = { DEFAULT_CATEGORIES, TAX_GROUPS, HEAD_ORDER, BUILTIN, categorize, merchantKey, ruleMatches };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Categorizer = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -651,7 +708,7 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
 (function () {
   'use strict';
   const { parseStatement, maskedLayout } = window.StatementParser;
-  const { DEFAULT_CATEGORIES, BUILTIN, categorize, merchantKey } = window.Categorizer;
+  const { DEFAULT_CATEGORIES, TAX_GROUPS, HEAD_ORDER, BUILTIN, categorize, merchantKey } = window.Categorizer;
   const KEY = 'moneytracker.v1';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -668,11 +725,29 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
   // ---------- state ----------
   let S = load();
   function blank() {
-    return { version: 1, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
+    return { version: 2, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
   }
   function load() {
-    try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw); return Object.assign(blank(), s); } } catch (e) { console.warn(e); }
+    try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw); return migrate(Object.assign(blank(), s)); } } catch (e) { console.warn(e); }
     return blank();
+  }
+  /** Bring older saved data up to date (new categories, CA groups). */
+  function migrate(st) {
+    const RENAMED = { salary: 'Salary', interest: 'Interest & Dividends', gifts: 'Gifts & Donations', insurance: 'Insurance', ppf: 'PPF / NPS / EPF' };
+    for (const d of DEFAULT_CATEGORIES) {
+      const c = st.categories.find(x => x.id === d.id);
+      if (!c) st.categories.push({ ...d });
+      else {
+        if (!c.taxOut) c.taxOut = d.taxOut;
+        if (!c.taxIn) c.taxIn = d.taxIn;
+        if (RENAMED[d.id] && c.name === RENAMED[d.id]) c.name = d.name;
+      }
+    }
+    for (const c of st.categories) { if (!c.taxOut) c.taxOut = c.type === 'income' ? 'other_inc' : c.type === 'investment' ? 'inv_buy' : c.type === 'transfer' ? 'ignore' : 'personal'; if (!c.taxIn) c.taxIn = c.type === 'expense' ? 'not_income' : c.type === 'investment' ? 'inv_redeem' : c.taxOut; }
+    if (!Array.isArray(st.taxGroups) || !st.taxGroups.length) st.taxGroups = TAX_GROUPS.map(g => ({ ...g }));
+    else for (const g of TAX_GROUPS) if (!st.taxGroups.find(x => x.id === g.id)) st.taxGroups.push({ ...g });
+    if ((st.version || 1) < 2) { st.version = 2; st._reapply = true; }
+    return st;
   }
   let saveTimer = null;
   function save() {
@@ -687,6 +762,21 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
   const cat = id => S.categories.find(c => c.id === id);
   const acct = id => S.accounts.find(a => a.id === id);
   const typeOf = t => { const c = t.categoryId && cat(t.categoryId); return c ? c.type : null; };
+  const tgroup = id => S.taxGroups.find(g => g.id === id);
+  /** Which CA group a transaction belongs to: per-transaction override, else from its category. */
+  function taxGroupOf(t) {
+    if (t.taxGroup && tgroup(t.taxGroup)) return t.taxGroup;
+    const c = t.categoryId && cat(t.categoryId); if (!c) return null;
+    return t.dir === 'credit' ? c.taxIn : c.taxOut;
+  }
+  const fyOf = d => { const y = +d.slice(0, 4), m = +d.slice(5, 7); return m >= 4 ? y : y - 1; };
+  const fyLabel = y => `FY ${y}-${String(y + 1).slice(2)} (Apr ${y} – Mar ${y + 1})`;
+  function groupOptions(sel, withAuto) {
+    return (withAuto ? `<option value="">(from category)</option>` : '') + HEAD_ORDER.map(hd => {
+      const gs = S.taxGroups.filter(g => g.head === hd); if (!gs.length) return '';
+      return `<optgroup label="${h(hd)}">${gs.map(g => `<option value="${g.id}" ${g.id === sel ? 'selected' : ''}>${h(g.name)}</option>`).join('')}</optgroup>`;
+    }).join('');
+  }
 
   function applyRules(list) {
     for (const t of (list || S.txns)) {
@@ -761,12 +851,12 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
 
   // ---------- UI shell ----------
   let tab = 'dashboard';
-  const TABS = [['dashboard', 'Dashboard'], ['txns', 'Transactions'], ['review', 'Review'], ['import', 'Import'], ['rules', 'Rules'], ['settings', 'Settings']];
+  const TABS = [['dashboard', 'Dashboard'], ['txns', 'Transactions'], ['review', 'Review'], ['ca', 'For CA'], ['import', 'Import'], ['rules', 'Rules'], ['settings', 'Settings']];
   function render() {
     const nReview = S.txns.filter(t => !t.categoryId || t.unsure).length;
     $('#tabs').innerHTML = TABS.map(([id, name]) =>
       `<button class="tab ${tab === id ? 'on' : ''}" data-tab="${id}">${name}${id === 'review' && nReview ? ` <span class="badge">${nReview}</span>` : ''}</button>`).join('');
-    const fn = { dashboard: renderDash, txns: renderTxns, review: renderReview, import: renderImport, rules: renderRules, settings: renderSettings }[tab];
+    const fn = { dashboard: renderDash, txns: renderTxns, review: renderReview, ca: renderCA, import: renderImport, rules: renderRules, settings: renderSettings }[tab];
     $('#main').innerHTML = fn();
     if (tab === 'import') wireDrop();
   }
@@ -1104,6 +1194,81 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
       need ? { actions: [['Review now', () => go('review')]] } : {});
   }
 
+  // ---------- For CA ----------
+  let caFY = null;
+  const caOpen = new Set();
+  function caData(fy) {
+    const list = S.txns.filter(t => fyOf(t.date) === fy);
+    const by = {};
+    for (const t of list) {
+      const gid = taxGroupOf(t) || '_unsorted';
+      const g = tgroup(gid);
+      const sign = !g ? (t.dir === 'credit' ? 1 : -1) : g.kind === 'income' ? (t.dir === 'credit' ? 1 : -1) : (t.dir === 'debit' ? 1 : -1);
+      const b = by[gid] = by[gid] || { total: 0, txns: [] };
+      b.total += sign * t.amount; b.txns.push(t);
+    }
+    return { list, by };
+  }
+  function renderCA() {
+    const fys = Array.from(new Set(S.txns.map(t => fyOf(t.date)))).sort().reverse();
+    if (!fys.length) return `<div class="empty"><h2>For your CA</h2><p>Import some statements first. This tab then groups everything the way your CA files your return: professional receipts, rent, interest, dividends, investments, deductible expenses and so on, for each financial year (April–March).</p></div>`;
+    if (!fys.includes(caFY)) caFY = fys[0];
+    const { by } = caData(caFY);
+    const uns = by._unsorted ? by._unsorted.txns.length : 0;
+    const prof = by.prof ? by.prof.total : 0;
+    const heads = HEAD_ORDER.filter(hd => hd !== 'Ignore');
+    return `
+      <div class="toolbar"><h2>For your CA</h2>
+        <select id="caFY">${fys.map(y => `<option value="${y}" ${y === caFY ? 'selected' : ''}>${fyLabel(y)}</option>`).join('')}</select>
+        <button class="primary" id="caCsvSum">Export summary (.csv)</button><button id="caCsvDet">Export all transactions (.csv)</button></div>
+      <p class="muted">Everything for the financial year grouped under the income-tax heads your CA works with. Groups come from each category (change the mapping in <a href="#" data-go="settings">Settings → Categories</a>); open a group to move a single transaction elsewhere, for example a laptop bought for work. Both files open in Excel.</p>
+      ${uns ? `<div class="notice" data-go="review"><b>${uns} transaction${uns > 1 ? 's' : ''} in this year have no category yet</b>, so they're not in any group below. <u>Sort them in Review →</u></div>` : ''}
+      ${heads.map(hd => {
+        const gs = S.taxGroups.filter(g => g.head === hd && by[g.id]);
+        if (!gs.length) return '';
+        const sum = gs.reduce((s2, g) => s2 + by[g.id].total, 0);
+        return `<section class="card"><div class="ghead"><h3>${h(hd)}</h3><b class="num">${money(sum, true)}</b></div>
+          ${hd === 'Personal' ? `<p class="muted small">Everyday spending (food, shopping, travel, bills…). Not deductible, but useful if your CA wants to see the full picture. Open a group to move a transaction into a work or deduction group.</p>` : ''}
+          ${hd === 'Professional expenses' ? `<p class="muted small">Needed if your CA keeps full accounts for your practice. If they use the presumptive scheme for professionals (a fixed share of receipts counted as profit), these aren't claimed separately.</p>` : ''}
+          ${hd === 'Deductions (old regime)' ? `<p class="muted small">Only claimable under the old tax regime. Your CA will decide which regime is better for you.</p>` : ''}
+          ${gs.map(g => {
+            const b = by[g.id], open = caOpen.has(g.id);
+            return `<div class="cag" data-g="${g.id}">
+              <div class="cagh"><button class="link caToggle">${open ? '▾' : '▸'} ${h(g.name)}</button><span class="muted small">${b.txns.length} txn${b.txns.length > 1 ? 's' : ''}</span><b class="num">${money(b.total, true)}</b></div>
+              ${g.hint ? `<div class="muted small cahint">${h(g.hint)}${g.id === 'prof' && prof > 0 ? ` If the hospital deducted 10% TDS on all of it, gross fees would be about <b>${money(prof / 0.9)}</b>; check against your AIS.` : ''}</div>` : ''}
+              ${open ? `<table class="mini catx">${b.txns.slice().sort((a, c) => a.date.localeCompare(c.date)).slice(0, 400).map(t => `<tr data-id="${t.id}">
+                <td class="nowrap muted">${fmtDate(t.date)}</td><td class="desc">${h(t.desc)}<div class="muted small">${h((acct(t.accountId) || {}).name || '')} · ${h((cat(t.categoryId) || {}).name || '')}${t.taxGroup ? ' · <b>moved here by you</b>' : ''}</div></td>
+                <td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
+                <td><select class="txGroup" title="Move this transaction to another CA group">${groupOptions(t.taxGroup || '', true)}</select></td></tr>`).join('')}</table>` : ''}
+            </div>`;
+          }).join('')}</section>`;
+      }).join('')}
+      <details class="card"><summary>Rename or add CA groups</summary>
+        <table class="mini">${S.taxGroups.filter(g => g.id !== 'ignore').map(g => `<tr data-tg="${g.id}"><td><input class="tgName" value="${h(g.name)}"></td><td class="muted small">${h(g.head)}</td>
+          <td>${g.custom ? `<button class="icon delTg" title="Delete group">🗑</button>` : ''}</td></tr>`).join('')}</table>
+        <div class="formrow"><input id="tgNew" placeholder="New group, e.g. Clinic rent"><select id="tgHead">${HEAD_ORDER.filter(x => x !== 'Ignore').map(x => `<option>${h(x)}</option>`).join('')}</select><button id="tgAdd">Add group</button></div>
+      </details>
+      <p class="muted small">This is an organiser for your records, not tax advice. Interest and TDS figures should be cross-checked with your AIS / Form 26AS.</p>`;
+  }
+  function caCsv(detail) {
+    const { list, by } = caData(caFY);
+    const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    const fy = `FY${caFY}-${String(caFY + 1).slice(2)}`;
+    if (!detail) {
+      const rows = [['Head', 'Group', 'Transactions', 'Amount (INR)']];
+      for (const hd of HEAD_ORDER) for (const g of S.taxGroups.filter(x => x.head === hd && by[x.id])) rows.push([hd, g.name, by[g.id].txns.length, by[g.id].total.toFixed(2)]);
+      if (by._unsorted) rows.push(['(not categorised)', '', by._unsorted.txns.length, '']);
+      download(`CA-summary-${fy}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+    } else {
+      const rows = [['Date', 'Account', 'Description', 'Category', 'Head', 'CA group', 'Money out', 'Money in', 'Note']];
+      for (const t of list.slice().sort((a, b) => a.date.localeCompare(b.date))) {
+        const g = tgroup(taxGroupOf(t));
+        rows.push([t.date, (acct(t.accountId) || {}).name, t.desc, (cat(t.categoryId) || {}).name || '', g ? g.head : '', g ? g.name : '(not categorised)', t.dir === 'debit' ? t.amount.toFixed(2) : '', t.dir === 'credit' ? t.amount.toFixed(2) : '', t.note || '']);
+      }
+      download(`CA-transactions-${fy}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+    }
+  }
+
   // ---------- Rules ----------
   function renderRules() {
     const counts = {}; for (const t of S.txns) if (t.ruleId) counts[t.ruleId] = (counts[t.ruleId] || 0) + 1;
@@ -1153,8 +1318,10 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
           <td class="num muted">${n(a.id)} txns</td><td><button class="icon delAcct" title="Delete account and its transactions">🗑</button></td></tr>`).join('') || '<tr><td class="muted">No accounts yet.</td></tr>'}</table>
         <div class="formrow"><input id="sAcctName" placeholder="New account name"><select id="sAcctType"><option value="bank">Bank account</option><option value="card">Credit card</option><option value="other">Cash / wallet / other</option></select><button id="sAcctAdd">Add</button></div></section>
       <section class="card"><h3>Categories</h3>
-        <table class="mini">${S.categories.map(c => `<tr data-cat="${c.id}"><td><input class="catName" value="${h(c.name)}"></td>
+        <p class="muted small">"For CA" decides which group a category lands in on the For CA tab: one for money going out, one for money coming in (e.g. a mutual fund purchase vs. a redemption).</p>
+        <table class="mini cats"><tr class="muted small"><td>Name</td><td>Type</td><td>For CA – money out</td><td>For CA – money in</td><td></td><td></td></tr>${S.categories.map(c => `<tr data-cat="${c.id}"><td><input class="catName" value="${h(c.name)}"></td>
           <td><select class="catType">${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investment'], ['transfer', 'Transfer (ignored in totals)']].map(([v, l]) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+          <td><select class="catTaxOut">${groupOptions(c.taxOut)}</select></td><td><select class="catTaxIn">${groupOptions(c.taxIn)}</select></td>
           <td class="num muted">${S.txns.filter(t => t.categoryId === c.id).length} txns</td><td><button class="icon delCat" title="Delete category">🗑</button></td></tr>`).join('')}</table>
         <div class="formrow"><input id="sCatName" placeholder="New category name"><select id="sCatType"><option value="expense">Spending</option><option value="income">Income</option><option value="investment">Investment</option><option value="transfer">Transfer</option></select><button id="sCatAdd">Add</button></div></section>
       <section class="card"><h3>Backup & privacy</h3>
@@ -1292,7 +1459,25 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
       for (const x of S.txns.filter(x => x.accountId === a.id && x.linkId)) unlink(x);
       S.txns = S.txns.filter(t => t.accountId !== a.id); S.imports = S.imports.filter(i => i.accountId !== a.id); S.accounts = S.accounts.filter(x => x !== a); save(); return render();
     }
-    if (el.id === 'sCatAdd') { const name = $('#sCatName').value.trim(); if (!name) return; S.categories.push({ id: 'c' + uid(), name, type: $('#sCatType').value }); save(); return render(); }
+    if (el.id === 'sCatAdd') {
+      const name = $('#sCatName').value.trim(); if (!name) return; const type = $('#sCatType').value;
+      const d = { expense: ['personal', 'not_income'], income: ['other_inc', 'other_inc'], investment: ['inv_buy', 'inv_redeem'], transfer: ['ignore', 'ignore'] }[type];
+      S.categories.push({ id: 'c' + uid(), name, type, taxOut: d[0], taxIn: d[1] }); save(); return render();
+    }
+    if (el.id === 'caCsvSum') return caCsv(false);
+    if (el.id === 'caCsvDet') return caCsv(true);
+    const cg = el.closest('.cag');
+    if (cg && el.classList.contains('caToggle')) { const g = cg.dataset.g; caOpen.has(g) ? caOpen.delete(g) : caOpen.add(g); return render(); }
+    if (el.id === 'tgAdd') { const name = $('#tgNew').value.trim(); if (!name) return; const head = $('#tgHead').value; S.taxGroups.push({ id: 'g' + uid(), name, head, kind: ['Profession', 'House property', 'Other sources', 'Capital gains', 'Not taxable'].includes(head) ? 'income' : 'expense', hint: '', custom: true }); save(); return render(); }
+    const tg = el.closest('tr[data-tg]');
+    if (tg && el.classList.contains('delTg')) {
+      const id = tg.dataset.tg;
+      if (!confirm('Delete this group? Categories and transactions using it go back to their defaults.')) return;
+      S.taxGroups = S.taxGroups.filter(g => g.id !== id);
+      for (const c of S.categories) { if (c.taxOut === id) c.taxOut = c.type === 'income' ? 'other_inc' : 'personal'; if (c.taxIn === id) c.taxIn = c.type === 'expense' ? 'not_income' : 'other_inc'; }
+      for (const t of S.txns) if (t.taxGroup === id) t.taxGroup = null;
+      save(); return render();
+    }
     const cr = el.closest('tr[data-cat]');
     if (cr && el.classList.contains('delCat')) {
       const c = cat(cr.dataset.cat), n = S.txns.filter(t => t.categoryId === c.id).length;
@@ -1304,8 +1489,8 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
     if (el.id === 'exportJson') return download(`money-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(S, null, 1), 'application/json');
     if (el.id === 'exportCsv') {
       const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-      const lines = [['Date', 'Account', 'Description', 'Category', 'Type', 'Money out', 'Money in', 'Note'].join(',')].concat(
-        S.txns.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, (acct(t.accountId) || {}).name, t.desc, (cat(t.categoryId) || {}).name || '', typeOf(t) || '', t.dir === 'debit' ? t.amount : '', t.dir === 'credit' ? t.amount : '', t.note || ''].map(q).join(',')));
+      const lines = [['Date', 'Account', 'Description', 'Category', 'Type', 'CA group', 'Money out', 'Money in', 'Note'].join(',')].concat(
+        S.txns.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, (acct(t.accountId) || {}).name, t.desc, (cat(t.categoryId) || {}).name || '', typeOf(t) || '', (tgroup(taxGroupOf(t)) || {}).name || '', t.dir === 'debit' ? t.amount : '', t.dir === 'credit' ? t.amount : '', t.note || ''].map(q).join(',')));
       return download('transactions.csv', lines.join('\n'), 'text/csv');
     }
     if (el.id === 'wipe') { if (confirm('Erase ALL accounts, transactions and rules from this browser? This cannot be undone. (Export a backup first if unsure.)')) { S = blank(); pending = []; save(); render(); } return; }
@@ -1329,13 +1514,19 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
     const cr = el.closest('tr[data-cat]');
     if (cr && el.classList.contains('catName')) { cat(cr.dataset.cat).name = el.value.trim() || 'Category'; save(); return; }
     if (cr && el.classList.contains('catType')) { cat(cr.dataset.cat).type = el.value; save(); return render(); }
+    if (cr && el.classList.contains('catTaxOut')) { cat(cr.dataset.cat).taxOut = el.value; save(); return; }
+    if (cr && el.classList.contains('catTaxIn')) { cat(cr.dataset.cat).taxIn = el.value; save(); return; }
+    if (el.id === 'caFY') { caFY = +el.value; return render(); }
+    if (row && el.classList.contains('txGroup')) { const t = txById(row.dataset.id); t.taxGroup = el.value || null; save(); render(); return toast(el.value ? `Moved to ${tgroup(el.value).name}.` : 'Back to the group from its category.'); }
+    const tgr = el.closest('tr[data-tg]');
+    if (tgr && el.classList.contains('tgName')) { tgroup(tgr.dataset.tg).name = el.value.trim() || 'Group'; save(); return; }
     if (el.id === 'importJson') {
       const f = el.files[0]; if (!f) return;
       f.text().then(txt => {
         const d = JSON.parse(txt);
         if (!d || !Array.isArray(d.txns) || !Array.isArray(d.accounts)) throw new Error('not a backup');
         if (!confirm(`Replace current data with this backup (${d.txns.length} transactions, ${d.accounts.length} accounts)?`)) return;
-        S = Object.assign(blank(), d); save(); render(); toast('Backup restored.');
+        S = migrate(Object.assign(blank(), d)); if (S._reapply) { delete S._reapply; applyRules(); } save(); render(); toast('Backup restored.');
       }).catch(() => toast("That file isn't a Money Tracker backup.", { error: true }));
     }
   });
@@ -1355,6 +1546,7 @@ if (window.pdfjsLib) { pdfjsLib.GlobalWorkerOptions.workerSrc = 'data:,'; }
   });
 
   // expose for testing
+  if (S._reapply) { delete S._reapply; applyRules(); linkTransfers(); save(); }
   window.__mt = { get state() { return S; }, render };
   render();
 })();
