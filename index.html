@@ -50,7 +50,7 @@ select, input { background:var(--surface); border:1px solid var(--line); border-
 input[type=checkbox] { min-height:0; width:18px; height:18px; vertical-align:middle; }
 .card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
 .muted { color:var(--text2); } .small { font-size:13px; } .nowrap { white-space:nowrap; } .num { text-align:right; font-variant-numeric:tabular-nums; }
-.pos { color:var(--pos); } .err { color:var(--err); } .hidden { display:none !important; }
+.pos { color:var(--pos); } .okline { color:var(--pos); font-weight:600; } .err { color:var(--err); } .hidden { display:none !important; }
 .notice { background:var(--warnbg); border:1px solid var(--warnline); border-radius:10px; padding:10px 14px; margin-bottom:14px; cursor:pointer; }
 .warnbox { background:var(--warnbg); border-left:3px solid var(--warnline); padding:8px 12px; border-radius:6px; margin:8px 0; font-size:14px; }
 .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-bottom:14px; }
@@ -112,8 +112,11 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 .cag { border-top:1px solid var(--line); padding:8px 0; } .cag:first-of-type { border-top:0; }
 .cagh { display:flex; align-items:center; gap:10px; } .cagh .caToggle { text-decoration:none; color:var(--text); font-weight:550; text-align:left; } .cagh .muted { margin-left:auto; white-space:nowrap; } .cagh b { white-space:nowrap; } .cagh b { min-width:110px; }
 .cahint { margin:2px 0 4px 18px; }
+.oneby td { vertical-align:middle; } .oneby td.desc { word-break:break-word; } .oneby select { max-width:220px; }
 .catx { margin:6px 0 4px; } .catx td.desc { word-break:break-word; } .catx select { max-width:220px; font-size:13px; }
 .cats select { max-width:200px; font-size:13px; }
+.cats .cathead td { padding-top:14px; border-bottom:2px solid var(--line); }
+.cats .ord button { padding:2px 6px; font-size:15px; } .cats .ord button:disabled { opacity:.2; }
 .imp button { flex-shrink:0; white-space:nowrap; }
 /* ---------- phone ---------- */
 @media (max-width: 760px) {
@@ -155,10 +158,13 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
   .drop { padding:22px 12px; }
   .mini td { font-size:14px; }
   .mini input, .mini select { width:100%; }
-  .cats tr { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:8px 0; border-bottom:1px solid var(--line); } .cats td { border:0; padding:0; } .cats select { max-width:none; }
+  .cats tr { display:grid; grid-template-columns:auto 1fr 1fr; gap:4px; padding:8px 0; border-bottom:1px solid var(--line); } .cats td { border:0; padding:0; } .cats select { max-width:none; }
+  .cats tr.cathead { display:block; } .cats td.ord { grid-row:span 3; display:flex; flex-direction:column; gap:2px; } .cats td.ord button { min-height:40px; min-width:40px; }
   .catx tr { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; padding:8px 0; border-bottom:1px solid var(--line); } .catx td { border:0; padding:0; }
   .catx td.desc { grid-column:1 / -1; grid-row:1; } .catx td:last-child { grid-column:1 / -1; } .catx select { max-width:none; }
   .cagh b { min-width:0; }
+  .oneby tr { display:grid; grid-template-columns:1fr auto; gap:4px 8px; padding:10px 0; border-bottom:1px solid var(--line); } .oneby td { border:0; padding:0; }
+  .oneby td.desc { grid-column:1 / -1; grid-row:1; font-weight:550; } .oneby td:last-child { grid-column:1 / -1; } .oneby select { max-width:none; width:100%; }
   .pbtns { width:100%; display:flex; gap:8px; } .pbtns button { flex:1; }
 }
 </style>
@@ -507,8 +513,10 @@ else if (typeof exports === 'object')
   const RE_NUMDATE = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?=\s|$)/;
   const RE_ISODATE = /^(\d{4})-(\d{2})-(\d{2})(?=\s|$)/;
   const RE_TXTDATE = /^(\d{1,2})[\s\-\/]?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s\-\/,']*(\d{4}|\d{2})?(?=\s|$)/i;
-  const RE_AMOUNT = /^(?:₹|rs\.?|inr)?\s*(-)?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d)\)?\.?)?$/i;
-  const RE_SUFFIX = /^\(?(cr|dr|c|d)\)?\.?$/i;
+  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:₹|rs\.?|inr)?\s*(-)?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
+  const RE_SUFFIX = /^\(?(cr|dr|c|d|c\s?r|d\s?r|gr|cy|ct)\)?[.,']?$/i;
+  const normSuffix = t => { const x = t.replace(/[^a-z]/gi, '').toLowerCase(); return /^(cr|c|gr|cy|ct)$/.test(x) ? 'cr' : /^(dr|d)$/.test(x) ? 'dr' : null; };
+  const RE_CREDIT_WORDS = /\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|CASH BACK|PAYMENT RECEIVED|THANK YOU|CREDIT ADJ\w*|WAIVER|WAIVED|CREDIT VOUCHER|CHARGEBACK)\b/i;
   const RE_DEBIT_H = /withdraw|debit|\bdr\b|paid\s*out/i;
   const RE_CREDIT_H = /deposit|credit|\bcr\b|paid\s*in/i;
   const RE_BAL_H = /balance|\bbal\b/i;
@@ -540,14 +548,47 @@ else if (typeof exports === 'object')
     return null;
   }
 
+  const OCR_CH = { '5': 's', '$': 's', '§': 's', '0': 'o', '1': 'l', '|': 'l', '!': 'l', '9': 'g', '6': 'b', '8': 'b', '¢': 'c', '€': 'e', '3': 'e', '4': 'a', '@': 'a', '7': 't', '2': 'z' };
+  /** Repair OCR-damaged dates like "125ep2026" (12Sep2026) or "07N0v2026". */
+  function repairDate(text) {
+    const m = /^(\d{1,2})(\S{3,4}?)(\d{4}|\d{2})$/.exec(text.trim());
+    if (!m) return null;
+    const fixed = m[2].toLowerCase().split('').map(c => OCR_CH[c] || c).join('');
+    const mon = Object.keys(MONTHS).find(k => k === fixed || (k.length === 3 && fixed.slice(0, 3) === k));
+    if (!mon) {
+      // try with the first character dropped/kept as a digit of the day ("125ep" -> 12 + Sep)
+      return null;
+    }
+    return matchDate(`${m[1]} ${mon} ${m[3]}`);
+  }
+  const DATEISH = /^\d{1,3}\S{1,5}\d{4}$/;
+  /** matchDate, plus repair of OCR-damaged month names without a year ("090CT" -> 09 Oct). */
+  function matchDateLoose(text) {
+    const dm = matchDate(text);
+    if (dm) return dm;
+    const withYear = /^(\S+)/.exec(text);
+    if (withYear && DATEISH.test(withYear[1])) { const r = repairDate(withYear[1]); if (r) return { ...r, len: withYear[1].length }; }
+    const m = /^(\d{1,2})(\S{3})(?=\s|$)/.exec(text);
+    if (!m || !/[A-Za-z]/.test(m[2])) return null;
+    const fixed = m[2].toLowerCase().split('').map(c => OCR_CH[c] || c).join('');
+    const mo = MONTHS[fixed];
+    const d = +m[1];
+    if (!mo || d < 1 || d > 31) return null;
+    return { y: null, m: mo, d, len: m[0].length, hasYear: false, repaired: true };
+  }
+
   function parseAmount(text) {
     const m = RE_AMOUNT.exec(text.trim());
-    if (!m) return null;
-    const value = parseFloat(m[3].replace(/,/g, ''));
+    if (!m) {
+      // whole number with an explicit Cr/Dr, e.g. "150 CR" (the decimal point may have been lost in a scan)
+      const n = /^(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)\s*\(?(cr|dr|c\s?r|d\s?r)\)?[.,']?$/i.exec(text.trim());
+      if (!n) return null;
+      return { value: parseFloat(n[1].replace(/,/g, '')), suffix: normSuffix(n[2]), negative: false, noDec: true };
+    }
+    const value = parseFloat(m[4].replace(/,/g, ''));
     if (!isFinite(value)) return null;
-    let suffix = m[5] ? m[5].replace(/[().]/g, '').toLowerCase() : null;
-    if (suffix === 'c') suffix = 'cr'; if (suffix === 'd') suffix = 'dr';
-    const negative = !!m[1] || (!!m[2] && !!m[4]);
+    const suffix = m[6] ? normSuffix(m[6]) : m[1] ? normSuffix(m[1]) : null;
+    const negative = !!m[2] || (!!m[3] && !!m[5]);
     return { value, suffix, negative };
   }
 
@@ -616,15 +657,16 @@ else if (typeof exports === 'object')
    * and the date column is filled only for the first transaction of each day.
    */
   function blockParse(allLines) {
-    let header = null, inTable = false, page = 0, curDate = null, block = [], blockDate = null, opening = null, headY = null, lastY = null;
+    let header = null, inTable = false, page = 0, curDate = null, block = [], blockDate = null, opening = null, headY = null, lastY = null, seenRow = false, lastBal = null;
+    let fromBal = 0, dateGuess = 0, blockGuess = false;
     const txns = [];
     for (const line of allLines) {
       if (line.page !== page) { page = line.page; inTable = false; }
       const hd = findHeader(line);
-      if (hd) { header = hd; inTable = true; headY = line.y; lastY = line.y; continue; }
+      if (hd) { header = hd; inTable = true; headY = line.y; lastY = line.y; seenRow = false; continue; }
       if (!inTable || !header) continue;
       const lh = Math.max(line.h || 8, 6);
-      if (lastY - line.y > lh * 3.2) { inTable = false; continue; }          // big gap: table on this page has ended (footer)
+      if (seenRow && lastY - line.y > lh * 3.2) { inTable = false; continue; }  // big gap after rows: table on this page has ended (footer)
       const hasAmt = line.cells.some(c => parseAmount(c.text));
       if (headY - line.y < lh * 3 && !hasAmt && !matchDate(line.cells[0].text)) { lastY = line.y; continue; } // sub-heading lines like "(DR=Debit)" / "INR"
       lastY = line.y;
@@ -632,7 +674,25 @@ else if (typeof exports === 'object')
       if (/closing\s+bal/i.test(line.text)) { inTable = false; block = []; blockDate = null; continue; }
       let cells = line.cells.slice();
       const first = cells[0];
-      const dm = first.x < header.left + 25 ? matchDate(first.text) : null;
+      let dm = null, guessed = false;
+      if (first.x < header.left + 25) {
+        dm = matchDate(first.text);
+        if (!dm && DATEISH.test(first.text.split(' ')[0])) {
+          const tok = first.text.split(' ')[0];
+          dm = repairDate(tok);
+          if (dm) dm = { ...dm, len: tok.length };
+          else if (curDate) {
+            // unreadable month: take the day and year as read, the month from the previous row (statements run in date order)
+            const dd = +tok.slice(0, 2), yy = +tok.slice(-4);
+            if (dd >= 1 && dd <= 31 && yy > 1990) {
+              let mo = curDate.m, y = yy;
+              if (dd < curDate.d) { mo++; if (mo > 12) { mo = 1; y++; } }
+              dm = { y, m: mo, d: dd, len: tok.length, hasYear: true }; guessed = true;
+            }
+          }
+        }
+      }
+      if (dm || first.x < header.left + 25 && DATEISH.test(first.text)) seenRow = true;
       if (dm) {
         curDate = dm; blockDate = dm;
         const rest = first.text.slice(dm.len).trim();
@@ -644,22 +704,77 @@ else if (typeof exports === 'object')
         if (a) {
           const col = nearestCol(c, header), hc = header[col];
           const dist = hc ? Math.min(Math.abs(c.x + c.w / 2 - hc.center), Math.abs(c.x + c.w - hc.right)) : 1e9;
-          if (dist < 45) { if (col === 'balance') bal = a; else if (col === 'debit' && a.value) deb = a; else if (col === 'credit' && a.value) cre = a; continue; }
+          if (dist < 45) {
+            if (col === 'balance') bal = { ...a, value: a.suffix === 'dr' ? -a.value : a.value };   // "DR" balance = overdrawn
+            else if (col === 'debit' && a.value) deb = a; else if (col === 'credit' && a.value) cre = a;
+            continue;
+          }
         }
         text.push(c.text);
       }
       const t = text.join(' ').trim();
-      if (RE_SKIP.test(t)) { if (RE_OPENING.test(t) && bal && opening == null && !txns.length) opening = bal.value; if (/carried\s+forward|^c\/f\b/i.test(t)) inTable = false; continue; }
+      if (bal || deb || cre || t) seenRow = true;
+      if (RE_SKIP.test(t)) {
+        if (bal) { if (RE_OPENING.test(t) && opening == null && !txns.length) opening = bal.value; lastBal = bal.value; }
+        if (/carried\s+forward|^c\/f\b/i.test(t)) inTable = false;
+        continue;
+      }
+      if (guessed) blockGuess = true;
+      const d = blockDate || curDate;
+      const desc = () => block.concat(t ? [t] : []).join(' ').replace(/\s+/g, ' ').trim() || '(no description)';
       if (deb || cre) {
-        const d = blockDate || curDate;
-        const desc = block.concat(t ? [t] : []).join(' ').replace(/\s+/g, ' ').trim();
-        if (d) txns.push({ dm: d, desc: desc || '(no description)', amount: (deb || cre).value, dir: deb && !cre ? 'debit' : cre && !deb ? 'credit' : null, balance: bal ? bal.value : null, how: 'block', cont: 0 });
-        block = []; blockDate = null;
+        if (d) { txns.push({ dm: d, desc: desc(), amount: (deb || cre).value, dir: deb && !cre ? 'debit' : cre && !deb ? 'credit' : null, balance: bal ? bal.value : null, how: 'block', cont: 0, dateGuess: blockGuess }); if (blockGuess) dateGuess++; }
+        if (bal) lastBal = bal.value;
+        block = []; blockDate = null; blockGuess = false;
+      } else if (bal && (block.length || t)) {
+        // amount not readable (often small amounts in scanned statements): work it out from the change in balance
+        if (d && lastBal != null && Math.abs(bal.value - lastBal) > 0.004) {
+          const diff = Math.round((bal.value - lastBal) * 100) / 100;
+          txns.push({ dm: d, desc: desc(), amount: Math.abs(diff), dir: diff < 0 ? 'debit' : 'credit', balance: bal.value, how: 'frombal', cont: 0, dateGuess: blockGuess });
+          fromBal++; if (blockGuess) dateGuess++;
+        }
+        lastBal = bal.value;
+        block = []; blockDate = null; blockGuess = false;
       } else if (t && !bal) {
         if (block.length < 8) block.push(t);
       }
     }
-    return { txns, opening };
+    return { txns, opening, fromBal, dateGuess };
+  }
+
+  const RE_TOT_SKIP = /opening|outstanding|balance|due|limit|minimum|previous|available|reward|points|cash/i;
+  const RE_TOT_CR = /payment|credit|refund|deposit|paid\s*in|receipt/i;
+  const RE_TOT_DR = /purchase|charge|debit|spend|withdraw|paid\s*out|fee/i;
+  /** Read the statement's own totals (money out / money in), if it prints them. */
+  function findTotals(allLines) {
+    let debit = null, credit = null, header = null;
+    for (let i = 0; i < allLines.length; i++) {
+      const L = allLines[i];
+      const hd = findHeader(L); if (hd) { header = hd; continue; }
+      const amtCells = L.cells.filter(c => parseAmount(c.text));
+      // 1) "Transaction Totals  1,234.00  5,678.00" under Deposits / Withdrawals columns
+      if (amtCells.length && /transaction\s+totals?|^totals?\s*$|^total\s+(debits?|credits?|withdrawals?|deposits?|amount)/i.test(L.cells[0].text)) {
+        const label = L.cells[0].text;
+        if (header) for (const c of amtCells) { const col = nearestCol(c, header); const v = parseAmount(c.text).value; if (col === 'debit' && debit == null) debit = v; if (col === 'credit' && credit == null) credit = v; }
+        else if (amtCells.length === 1) { const v = parseAmount(amtCells[0].text).value; if (/debit|withdraw/i.test(label) && debit == null) debit = v; if (/credit|deposit/i.test(label) && credit == null) credit = v; }
+        continue;
+      }
+      // 2) summary table: a row of labels with a row of amounts right under it
+      const N = allLines[i + 1];
+      if (amtCells.length || !N || N.page !== L.page || L.y - N.y > 22 || L.cells.length < 2) continue;
+      const vals = N.cells.filter(c => parseAmount(c.text));
+      if (vals.length < 2) continue;
+      for (const v of vals) {
+        const vc = v.x + v.w / 2;
+        let lab = null, bd = 1e9;
+        for (const c of L.cells) { const d = Math.abs(c.x + c.w / 2 - vc); if (d < bd) { bd = d; lab = c; } }
+        if (!lab || bd > 70 || RE_TOT_SKIP.test(lab.text)) continue;
+        const val = parseAmount(v.text).value;
+        if (RE_TOT_CR.test(lab.text) && credit == null) credit = val;
+        else if (RE_TOT_DR.test(lab.text) && debit == null) debit = val;
+      }
+    }
+    return debit == null && credit == null ? null : { debit, credit };
   }
 
   /**
@@ -688,12 +803,38 @@ else if (typeof exports === 'object')
     let txns = [];
     let cur = null, lastLine = null;
 
+    // Card statements: join a date that the scan put on its own line with the amount line just below it.
+    if (isCard) {
+      for (let i = 0; i < allLines.length - 1; i++) {
+        const L = allLines[i], N = allLines[i + 1];
+        if (L.page !== N.page || !matchDateLoose(L.cells[0].text)) continue;
+        if (L.cells.some(c => parseAmount(c.text)) || matchDateLoose(N.cells[0].text) || !N.cells.some(c => parseAmount(c.text))) continue;
+        if (L.y - N.y > Math.max(L.h || 8, N.h || 8, 6) * 1.4) continue;
+        N.cells = L.cells.concat(N.cells).sort((p, q) => p.x - q.x);
+        N.text = N.cells.map(c => c.text).join(' ');
+        L.merged = true;
+      }
+    }
+    // Card statements: find the amount column (most common right edge of amounts on dated lines).
+    let amtCol = null;
+    if (isCard) {
+      const edges = {};
+      for (const l of allLines) {
+        if (l.merged || !matchDateLoose(l.cells[0].text)) continue;
+        for (const c of l.cells.slice(1)) if (parseAmount(c.text)) { const k = Math.round((c.x + c.w) / 6); edges[k] = (edges[k] || 0) + 1; }
+      }
+      const best = Object.entries(edges).sort((a, b) => b[1] - a[1])[0];
+      if (best && best[1] >= 3) amtCol = +best[0] * 6;
+    }
+    let repairedDates = 0, noDecRows = 0;
+
     for (const line of allLines) {
+      if (line.merged) continue;
       const h = findHeader(line);
       if (h) { header = h; cur = null; lastLine = line; continue; }
 
       const first = line.cells[0];
-      const dm = matchDate(first.text);
+      const dm = matchDateLoose(first.text);
       if (!dm) {
         // opening balance capture
         if (RE_OPENING.test(line.text)) {
@@ -721,38 +862,54 @@ else if (typeof exports === 'object')
       if (rest) cells[0] = { text: rest, x: first.x + first.w * (dm.len / first.text.length), w: first.w * (1 - dm.len / first.text.length) };
       else cells.shift();
 
-      const descParts = [], amts = [];
+      const descParts = [], descCells = [], amts = [];
       let descX = null;
       for (let i = 0; i < cells.length; i++) {
-        const c = cells[i];
-        const a = parseAmount(c.text);
+        let c = cells[i];
+        let a = parseAmount(c.text);
+        if (!a && /^\d[\d,]*$/.test(c.text) && cells[i + 1] && RE_SUFFIX.test(cells[i + 1].text) && cells[i + 1].x - (c.x + c.w) < 22) {
+          // whole number followed by a separate "CR"/"DR"
+          a = parseAmount(c.text + ' ' + cells[i + 1].text);
+          if (a) { c = { ...c, w: cells[i + 1].x + cells[i + 1].w - c.x }; i++; }
+        }
         if (a) {
           const nx = cells[i + 1];
-          if (!a.suffix && nx && RE_SUFFIX.test(nx.text) && (i + 2 >= cells.length || parseAmount(cells[i + 2].text))) {
-            a.suffix = nx.text.replace(/[().]/g, '').toLowerCase(); if (a.suffix === 'c') a.suffix = 'cr'; if (a.suffix === 'd') a.suffix = 'dr';
+          if (!a.suffix && nx && RE_SUFFIX.test(nx.text) && (nx.x - (c.x + c.w) < 22 || i + 2 >= cells.length || parseAmount(cells[i + 2].text))) {
+            a.suffix = normSuffix(nx.text);
             i++;
           }
+          const pv = cells[i - 1];
+          if (!a.suffix && pv && RE_SUFFIX.test(pv.text) && descParts.length && descParts[descParts.length - 1] === pv.text && c.x - (pv.x + pv.w) < 25) { a.suffix = normSuffix(pv.text); descParts.pop(); }
           amts.push({ ...a, cell: c });
           continue;
         }
         if (matchDate(c.text) && matchDate(c.text).len >= c.text.length - 1) continue; // value date column
         if (descParts.length && /^[A-Z0-9]{10,}$/i.test(c.text) && (c.text.match(/\d/g) || []).length >= 8) continue; // ref/cheque no. column
         if (descX == null) descX = c.x;
-        descParts.push(c.text);
+        descParts.push(c.text); descCells.push(c);
       }
-      const desc = descParts.join(' ').replace(/\s+/g, ' ').trim();
+      let desc = descParts.join(' ').replace(/\s+/g, ' ').trim();
       if (!amts.length) { cur = null; lastLine = line; continue; }
       if (RE_SKIP.test(desc)) {
         if (RE_OPENING.test(desc)) opening = amts[amts.length - 1].value;
         cur = null; lastLine = line; continue;
       }
 
-      let amount = null, dir = null, balance = null, how = '';
+      let amount = null, dir = null, balance = null, how = '', noDecFlag = false;
       if (isCard) {
-        const a = amts[amts.length - 1];
+        let a = amts[amts.length - 1];
+        if (amtCol != null) {
+          const inCol = amts.filter(x => Math.abs(x.cell.x + x.cell.w - amtCol) < 30);
+          if (!inCol.length) { cur = null; lastLine = line; continue; }   // only numbers outside the amount column (notes, limits)
+          a = inCol[inCol.length - 1];
+          desc = descCells.filter(c => c.x < a.cell.x).map(c => c.text).join(' ').replace(/\s+/g, ' ').trim();
+        }
+        if (/\bbalance\b(?!\s+transfer)|outstanding|total\s+(amount\s+)?due|minimum\s+(amount\s+)?due/i.test(desc)) { cur = null; lastLine = line; continue; }
         amount = a.value;
+        if (a.noDec && String(Math.round(a.value)).length >= 3) { amount = a.value / 100; noDecRows++; noDecFlag = true; }
         dir = (a.suffix === 'cr' || a.negative) ? 'credit' : 'debit';
         how = a.suffix ? 'suffix' : 'default';
+        if (!a.suffix && !a.negative && RE_CREDIT_WORDS.test(desc)) { dir = 'credit'; how = 'words'; }
       } else {
         let txnA = null;
         if (header) {
@@ -765,6 +922,7 @@ else if (typeof exports === 'object')
           }
           if (deb && !cre) { txnA = deb; dir = 'debit'; }
           else if (cre && !deb) { txnA = cre; dir = 'credit'; }
+          if (txnA && txnA.suffix) dir = txnA.suffix === 'cr' ? 'credit' : 'debit';
           how = 'columns';
         }
         if (!txnA) {
@@ -786,7 +944,8 @@ else if (typeof exports === 'object')
           if (iso(y, mo, d) > maxFull && (mo - +maxFull.slice(5, 7)) > 1) y -= 1;
         } else y = new Date().getFullYear();
       }
-      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page };
+      if (dm.repaired) repairedDates++;
+      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag };
       txns.push(cur);
       lastLine = line;
     }
@@ -797,9 +956,11 @@ else if (typeof exports === 'object')
         txns = b.txns.map(t => {
           let y = t.dm.y, mo = t.dm.m, d = t.dm.d;
           if (!t.dm.hasYear) y = maxFull ? +maxFull.slice(0, 4) : new Date().getFullYear();
-          return { date: iso(y, mo, d), desc: t.desc, amount: t.amount, dir: t.dir, balance: t.balance, how: t.dir ? 'block' : 'balance', cont: 0 };
+          return { date: iso(y, mo, d), desc: t.desc, amount: t.amount, dir: t.dir, balance: t.balance, how: t.how === 'frombal' ? 'frombal' : t.dir ? 'block' : 'balance', cont: 0, dateGuess: t.dateGuess, mismatch: false };
         });
         if (b.opening != null) opening = b.opening;
+        if (b.fromBal) warnings.push(`${b.fromBal} amount(s) couldn't be read, so they were worked out from the change in balance. They're marked "amount from balance".`);
+        if (b.dateGuess) warnings.push(`${b.dateGuess} date(s) were hard to read; the month was taken from the row before. They're marked "check date".`);
       }
     }
 
@@ -833,12 +994,32 @@ else if (typeof exports === 'object')
       const mm = txns.filter(t => t.mismatch).length;
       if (mm) warnings.push(`${mm} row(s) don't add up with the running balance — the amount may have been misread. They're marked "check amount".`);
     }
+    if (!isCard && txns.length >= 3 && txns.every(t => t.balance == null)) warnings.push('No running balance was found, so this may be a credit card statement. If so, click "read as credit card instead" above (and set the account type to Credit card in Settings).');
+    if (repairedDates) warnings.push(`${repairedDates} date(s) were misread by the scan (e.g. "090CT") and were repaired.`);
+    // Compare with the statement's own totals; fix amounts that lost their decimal point if that makes them agree
+    const totals = findTotals(allLines);
+    if (totals) {
+      const sum = dir => Math.round(txns.filter(t => t.dir === dir).reduce((s2, t) => s2 + t.amount, 0) * 100) / 100;
+      const nd = txns.filter(t => t.noDec);
+      const ok = () => (totals.debit == null || Math.abs(sum('debit') - totals.debit) < 0.5) && (totals.credit == null || Math.abs(sum('credit') - totals.credit) < 0.5);
+      if (!ok() && nd.length && nd.length <= 6) {
+        const base = nd.map(t => t.amount);
+        for (let mask = 1; mask < (1 << nd.length); mask++) {
+          nd.forEach((t, k) => { t.amount = (mask >> k) & 1 ? Math.round(base[k] * 100 * 100) / 100 : base[k]; });
+          if (ok()) break;
+          nd.forEach((t, k) => { t.amount = base[k]; });
+        }
+      }
+      for (const t of nd) t.mismatch = true;
+      if (nd.length) warnings.push(`${nd.length} amount(s) were printed without a decimal point in the scan; they're marked "check amount".`);
+    }
     const guessed = txns.filter(t => /guess/.test(t.how)).length;
     if (guessed) warnings.push(`${guessed} row(s): couldn't tell debit from credit for sure — please check the highlighted rows.`);
     if (!txns.length) warnings.push('No transactions found. This layout may not be supported yet — use "Copy masked layout" and share it so the parser can be improved.');
 
     return {
-      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, how: t.how })),
+      totals: findTotals(allLines),
+      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', dateGuess: !!t.dateGuess, how: t.how })),
       warnings, opening, lines: allLines
     };
   }
@@ -851,7 +1032,7 @@ else if (typeof exports === 'object')
     ).join('  ')).join('\n');
   }
 
-  const api = { parseStatement, maskedLayout, matchDate, parseAmount, buildLines };
+  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatementParser = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -924,7 +1105,7 @@ else if (typeof exports === 'object')
   // [pattern, categoryId, dir?]  dir: 'debit'|'credit' restricts the rule.
   const BUILTIN = [
     // transfers first in meaning; precedence is by pattern length anyway
-    ['payment received', 'ccpay', 'credit'], ['thank you for your payment', 'ccpay', 'credit'], ['payment - thank you', 'ccpay', 'credit'],
+    ['payment received', 'ccpay', 'credit'], ['thank you for your payment', 'ccpay', 'credit'], ['payment - thank you', 'ccpay', 'credit'], ['payment thank you', 'ccpay', 'credit'], ['payment-thank you', 'ccpay', 'credit'], ['thank you', 'ccpay', 'credit'],
     ['cred club', 'ccpay', 'debit'], ['credit card bill', 'ccpay', 'debit'], ['cc payment', 'ccpay'], ['card payment', 'ccpay', 'debit'],
     ['billdesk-credit card', 'ccpay', 'debit'], ['autopay si', 'ccpay'],
     ['credit card', 'ccpay', 'debit'], ['creditcard', 'ccpay', 'debit'], ['card bill', 'ccpay', 'debit'], ['cc bill', 'ccpay', 'debit'], ['card dues', 'ccpay', 'debit'],
@@ -943,7 +1124,7 @@ else if (typeof exports === 'object')
     ['consultancy', 'salary', 'credit'], ['consultation fee', 'salary', 'credit'], ['hospital', 'salary', 'credit'], ['hospitals', 'salary', 'credit'], ['healthcare', 'salary', 'credit'], ['medical college', 'salary', 'credit'],
     ['rent', 'rentinc', 'credit'], ['rental', 'rentinc', 'credit'],
     ['interest', 'interest', 'credit'], ['int.pd', 'interest', 'credit'], ['int pd', 'interest', 'credit'], ['dividend', 'dividend', 'credit'], ['div', 'dividend', 'credit'], ['ach c-', 'dividend', 'credit'],
-    ['fd int', 'int_fd', 'credit'], ['int on fd', 'int_fd', 'credit'], ['td int', 'int_fd', 'credit'], ['deposit interest', 'int_fd', 'credit'], ['rd int', 'int_fd', 'credit'], ['term deposit', 'int_fd', 'credit'],
+    ['int credit', 'interest', 'credit'], ['int cr', 'interest', 'credit'], ['int.cr', 'interest', 'credit'], ['sb int', 'interest', 'credit'], ['fd int', 'int_fd', 'credit'], ['int on fd', 'int_fd', 'credit'], ['td int', 'int_fd', 'credit'], ['deposit interest', 'int_fd', 'credit'], ['rd int', 'int_fd', 'credit'], ['term deposit', 'int_fd', 'credit'],
     ['refund', 'refund', 'credit'], ['reversal', 'refund', 'credit'], ['cashback', 'refund', 'credit'], ['waiver', 'refund', 'credit'], ['rev-', 'refund', 'credit'],
     // leisure (drinks) and sundries (pan shop) — neutral names on purpose
     ['wines', 'leisure'], ['wine shop', 'leisure'], ['wine', 'leisure'], ['liquor', 'leisure'], ['liquors', 'leisure'], ['spirits', 'leisure'], ['bar and restaurant', 'leisure'], ['bar & restaurant', 'leisure'], ['bar n restaurant', 'leisure'], ['wines and beverages', 'leisure'],
@@ -954,7 +1135,7 @@ else if (typeof exports === 'object')
     // food
     ['swiggy', 'food'], ['zomato', 'food'], ['dominos', 'food'], ["domino's", 'food'], ['mcdonald', 'food'], ['starbucks', 'food'], ['kfc', 'food'],
     ['pizza hut', 'food'], ['burger king', 'food'], ['eatsure', 'food'], ['haldiram', 'food'], ['chaayos', 'food'], ['third wave', 'food'],
-    ['restaurant', 'food'], ['cafe', 'food'], ['bakery', 'food'], ['tea stall', 'food'], ['dhaba', 'food'], ['sweets', 'food'],
+    ['tea', 'food', 'debit'], ['chai', 'food', 'debit'], ['coffee', 'food', 'debit'], ['juice', 'food', 'debit'], ['restaurant', 'food'], ['cafe', 'food'], ['bakery', 'food'], ['tea stall', 'food'], ['dhaba', 'food'], ['sweets', 'food'],
     // groceries
     ['instamart', 'groceries'], ['bigbasket', 'groceries'], ['blinkit', 'groceries'], ['zepto', 'groceries'], ['dmart', 'groceries'], ['avenue supermarts', 'groceries'],
     ['jiomart', 'groceries'], ['more retail', 'groceries'], ['nature s basket', 'groceries'], ['spencer', 'groceries'], ['ratnadeep', 'groceries'],
@@ -990,13 +1171,13 @@ else if (typeof exports === 'object')
     ['lic', 'ins_life'], ['life insurance', 'ins_life'], ['max life', 'ins_life'], ['tata aia', 'ins_life'], ['hdfc life', 'ins_life'], ['sbi life', 'ins_life'], ['icici pru', 'ins_life'], ['bajaj allianz life', 'ins_life'],
     ['insurance', 'insurance'], ['policybazaar', 'insurance'], ['acko', 'insurance'], ['digit insurance', 'insurance'],
     ['star health', 'ins_health'], ['health insurance', 'ins_health'], ['niva bupa', 'ins_health'], ['care health', 'ins_health'], ['hdfc ergo', 'ins_health'], ['icici lombard', 'ins_health'], ['aditya birla health', 'ins_health'], ['mediclaim', 'ins_health'],
-    ['indemnity', 'prof_indem'], ['medical council', 'prof_member'], ['nmc', 'prof_member'], ['indian medical association', 'prof_member'], ['ima ', 'prof_member'], ['membership', 'prof_member'],
+    ['indemnity', 'prof_indem'], ['medical council', 'prof_member'], ['nmc', 'prof_member'], ['indian medical association', 'prof_member'], ['ima membership', 'prof_member'], ['medical association', 'prof_member'], ['association membership', 'prof_member'], ['medical council fee', 'prof_member'], ['society membership', 'prof_member'], ['ima ', 'prof_member'], ['membership', 'prof_member'],
     ['conference', 'prof_cme'], ['cme', 'prof_cme'], ['elsevier', 'prof_cme'], ['springer', 'prof_cme'], ['wiley', 'prof_cme'], ['lippincott', 'prof_cme'], ['uptodate', 'prof_cme'], ['medscape', 'prof_cme'], ['jaypee', 'prof_cme'],
     ['surgical', 'prof_equip'], ['stethoscope', 'prof_equip'], ['littmann', 'prof_equip'], ['medical equipment', 'prof_equip'], ['smart medical', 'prof_equip'],
     ['school', 'education'], ['college', 'education'], ['university', 'education'], ['udemy', 'education'], ['coursera', 'education'], ['byju', 'education'], ['tuition', 'education'],
     // loans / fees / cash / tax / gifts
     ['emi', 'emi'], ['loan', 'emi'], ['bajaj finance', 'emi'], ['home loan', 'emi'],
-    ['annual fee', 'fees'], ['late fee', 'fees'], ['late payment', 'fees'], ['finance charge', 'fees'], ['igst', 'fees'], ['cgst', 'fees'], ['sgst', 'fees'],
+    ['annual fee', 'fees'], ['joining fee', 'fees'], ['renewal fee', 'fees'], ['card fee', 'fees'],  ['late fee', 'fees'], ['late payment', 'fees'], ['finance charge', 'fees'], ['igst', 'fees'], ['cgst', 'fees'], ['sgst', 'fees'],
     ['gst on', 'fees'], ['charges', 'fees'], ['chrg', 'fees'], ['sms alert', 'fees'], ['amc', 'fees'], ['markup', 'fees'], ['surcharge', 'fees', 'debit'],
     ['nwd', 'cash'], ['atw', 'cash'], ['atm', 'cash'], ['cash wdl', 'cash'], ['cash withdrawal', 'cash'], ['eaw', 'cash'],
     ['income tax', 'tax'], ['tin-nsdl', 'tax'], ['advance tax', 'tax'], ['self assessment', 'tax'], ['cbdt', 'tax'], ['tax payment', 'tax'], ['e-pay tax', 'tax'], ['gst payment', 'tax'],
@@ -1039,7 +1220,7 @@ else if (typeof exports === 'object')
 
   const STOP = new Set(['UPI', 'DR', 'CR', 'P2A', 'P2M', 'PAYMENT', 'NA', 'SENT', 'RECEIVED', 'TO', 'FROM', 'UPI PAYMENT', 'TO TRANSFER', 'BY TRANSFER',
     'TRANSFER', 'ACH', 'ACH D', 'ACH C', 'NACH', 'BIL', 'ONL', 'IMPS', 'NEFT', 'RTGS', 'MMT', 'POS', 'ECOM', 'PUR', 'INB', 'MOB', 'BBPS', 'PAY', 'COLLECT',
-    'REQ', 'PAYMENT FROM PHONE', 'UPIINTENT', 'OID', 'REF', 'TXN', 'YBL', 'OKAXIS', 'OKSBI', 'OKICICI', 'OKHDFCBANK', 'PAYTM', 'IBL', 'AXL', 'NO REMARKS']);
+    'REQ', 'PAYMENT FROM PHONE', 'ELECTRO', 'ELECTRON', 'EPS', 'VPS', 'MPS', 'UPIINTENT', 'OID', 'REF', 'TXN', 'YBL', 'OKAXIS', 'OKSBI', 'OKICICI', 'OKHDFCBANK', 'PAYTM', 'IBL', 'AXL', 'NO REMARKS']);
   const BANKCODES = /^(HDFC|ICIC|SBIN|UTIB|KKBK|YESB|PYTM|BARB|PUNB|IDIB|CNRB|UBIN|INDB|IDFB|FDRL|AIRP|BKID|MAHB|IOBA|UCBA|CIUB|KARB|RATN|AUBL|JIOP|ESFB)\w*$/;
 
   /** A short, stable key for grouping similar transactions (e.g. "SWIGGY", "RAMESH KUMAR"). */
@@ -1058,7 +1239,8 @@ else if (typeof exports === 'object')
       }
     }
     // longest run of consecutive plain words (no digits), so the key is also a usable rule text
-    const SOFT = new Set(['TO', 'FROM', 'BY', 'DR', 'CR', 'UPI', 'NEFT', 'IMPS', 'RTGS', 'POS', 'ECOM', 'INR', 'REF', 'NO', 'TXN', 'THE', 'ON', 'AT', 'OF', 'FOR']);
+    const SOFT = new Set(['TO', 'FROM', 'BY', 'DR', 'CR', 'UPI', 'NEFT', 'IMPS', 'RTGS', 'POS', 'ECOM', 'INR', 'REF', 'NO', 'TXN', 'THE', 'ON', 'AT', 'OF', 'FOR',
+      'ELECTRO', 'ELECTRON', 'ELEC', 'EPS', 'ECS', 'VPS', 'MPS', 'EDC', 'DEBIT', 'CARD', 'PURCHASE', 'PUR', 'TRF', 'TRANSFER', 'PAYMENT', 'PMT', 'ONLINE', 'ATM']);
     let best = [], cur = [];
     for (const raw of s.split(/\s+/)) {
       const w = raw.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '');
@@ -1405,16 +1587,25 @@ else if (typeof exports === 'object')
   }
 
   // ---------- Review ----------
+  const RF = { acct: '', month: '' };
+  const reviewOpen = new Set();
+  const reviewVisible = t => (!RF.acct || t.accountId === RF.acct) && (!RF.month || t.date.startsWith(RF.month));
   function renderReview() {
-    const unc = S.txns.filter(t => !t.categoryId);
-    const unsure = S.txns.filter(t => t.unsure);
+    const allUnc = S.txns.filter(t => !t.categoryId);
+    const unc = allUnc.filter(reviewVisible);
+    const unsure = S.txns.filter(t => t.unsure && reviewVisible(t));
+    const rMonths = Array.from(new Set(allUnc.map(t => t.date.slice(0, 7)))).sort().reverse();
+    const filterBar = `<div class="toolbar"><h2>Review</h2>
+        <select id="rfMonth"><option value="">All months</option>${rMonths.map(m => `<option value="${m}" ${RF.month === m ? 'selected' : ''}>${fmtMonth(m)} (${allUnc.filter(t => t.date.startsWith(m)).length})</option>`).join('')}</select>
+        <select id="rfAcct"><option value="">All accounts</option>${S.accounts.map(a => { const n = allUnc.filter(t => t.accountId === a.id).length; return n ? `<option value="${a.id}" ${RF.acct === a.id ? 'selected' : ''}>${h(a.name)} (${n})</option>` : ''; }).join('')}</select>
+        ${RF.acct || RF.month ? `<span class="muted small">Showing ${unc.length} of ${allUnc.length}</span>` : ''}</div>`;
     const pairs = possibleTransfers();
     const groups = {};
     for (const t of unc) { const k = t.mkey || merchantKey(t.desc); (groups[k] = groups[k] || []).push(t); }
     const gl = Object.entries(groups).sort((a, b) => b[1].length - a[1].length || b[1].reduce((s, t) => s + t.amount, 0) - a[1].reduce((s, t) => s + t.amount, 0));
-    if (!unc.length && !unsure.length) return `<div class="empty"><h2>All sorted ✓</h2><p>Every transaction has a category. New ones that the rules can't place will show up here after each import.</p></div>`;
-    return `
-      <div class="toolbar"><h2>Review</h2></div>
+    if (!allUnc.length && !S.txns.some(t => t.unsure)) return `<div class="empty"><h2>All sorted ✓</h2><p>Every transaction has a category. New ones that the rules can't place will show up here after each import.</p></div>`;
+    if (!unc.length && !unsure.length) return filterBar + `<p class="muted">Nothing to sort for this month / account. Pick another, or "All".</p>`;
+    return filterBar + `
       <p class="muted">These are transactions the app couldn't place on its own. Pick a category once per merchant or person; tick "remember" and future statements will be sorted automatically.</p>
       ${pairs.length ? `<section class="card"><h3>Money moving between your accounts?</h3>
         <p class="muted small">Same amount left one of your accounts and arrived in another within a few days. Linking marks both as a transfer so they don't count as spending or income.</p>
@@ -1432,14 +1623,20 @@ else if (typeof exports === 'object')
         const tot = ts.reduce((s, t) => s + (t.dir === 'debit' ? t.amount : -t.amount), 0);
         return `<section class="card group" data-key="${h(k)}">
           <div class="ghead"><div><h3>${h(k)}</h3><span class="muted small">${ts.length} transaction${ts.length > 1 ? 's' : ''} · ${tot >= 0 ? 'out' : 'in'} ${money(Math.abs(tot), true)}</span></div></div>
-          <ul class="samples">${ts.slice(0, 4).map(t => `<li><span class="muted">${fmtDate(t.date)} · ${h(acct(t.accountId).name)}</span> ${h(t.desc)} <b class="${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</b></li>`).join('')}${ts.length > 4 ? `<li class="muted">…and ${ts.length - 4} more</li>` : ''}</ul>
+          ${reviewOpen.has(k) ? `<p class="muted small">Give each one its own category. They disappear from here as you sort them.</p>
+            <table class="mini oneby">${ts.map(t => `<tr data-id="${t.id}"><td class="nowrap muted">${fmtDate(t.date)}<div class="small">${h(acct(t.accountId).name)}</div></td>
+              <td class="desc">${h(t.desc)}</td><td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
+              <td><select class="oneCat"><option value="">Choose…</option>${catOptions('', false)}</select></td></tr>`).join('')}</table>
+            <button class="link oneToggle">← back to sorting them together</button>`
+          : `<ul class="samples">${ts.slice(0, 4).map(t => `<li><span class="muted">${fmtDate(t.date)} · ${h(acct(t.accountId).name)}</span> ${h(t.desc)} <b class="${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</b></li>`).join('')}${ts.length > 4 ? `<li class="muted">…and ${ts.length - 4} more</li>` : ''}</ul>
+          ${ts.length > 1 ? `<button class="link oneToggle">These aren't all the same — sort them one by one</button>` : ''}
           <div class="formrow">
             <select class="gCat"><option value="">Choose category…</option>${catOptions('', false)}</select>
             <label class="chk"><input type="checkbox" class="gRemember" checked> Remember: text contains</label>
             <input class="gPat" value="${h(k)}" title="Future transactions whose description contains this text get the same category">
             <select class="gDir"><option value="any">in or out</option><option value="debit" ${dir === 'debit' ? 'selected' : ''}>money out only</option><option value="credit" ${dir === 'credit' ? 'selected' : ''}>money in only</option></select>
             <button class="primary gApply">Apply</button>
-          </div></section>`;
+          </div>`}</section>`;
       }).join('')}`;
   }
 
@@ -1464,8 +1661,11 @@ else if (typeof exports === 'object')
           <b>Drop PDF statements here</b> or click to choose<br><span class="muted small">Read on this computer only · password-protected PDFs are fine</span></label>
       </section>
       <div id="pending">${pending.map(renderPending).join('')}</div>
-      ${S.imports.length ? `<section class="card"><h3>Past imports</h3>${S.imports.slice().reverse().map(im => `<div class="imp" data-imp="${im.id}">
-        <div><b>${h(im.file)}</b><div class="muted small">${h((acct(im.accountId) || {}).name || '?')} · ${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) + ' · ' : ''}${im.count} transactions</div></div>
+      ${S.imports.length ? `<section class="card"><h3>Past imports</h3>
+        <p class="muted small">Each import is checked against the totals printed on the statement, using the transactions you have now. If one shows ⚠, click Undo and import that file again.</p>
+        ${S.imports.slice().reverse().map(im => `<div class="imp" data-imp="${im.id}">
+        <div><b>${h(im.file)}</b><div class="muted small">${h((acct(im.accountId) || {}).name || '?')} · ${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) + ' · ' : ''}${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
+          <div class="small">${importCheck(im)}</div></div>
         <button class="undoImp">Undo</button></div>`).join('')}</section>` : ''}`;
   }
   function renderPending(p, i) {
@@ -1480,11 +1680,11 @@ else if (typeof exports === 'object')
         <div class="pbtns"><button class="primary doImport" ${inc.length ? '' : 'disabled'}>Import ${inc.length} transaction${inc.length !== 1 ? 's' : ''}</button> <button class="discard">Discard</button></div></div>
       <p><b>${p.rows.length}</b> found${dates.length ? `, ${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}` : ''} · money out <b>${money(deb, true)}</b> · money in <b>${money(cre, true)}</b>
         ${dups ? ` · <span class="tag">${dups} already imported (skipped)</span>` : ''}</p>
-      <p class="muted small">Compare these totals with your statement's summary. Untick anything that isn't a real transaction.</p>
+      ${totalsCheck(p)}
       ${p.warnings.map(w => `<div class="warnbox">${h(w)}</div>`).join('')}
       <div class="tablewrap short"><table class="tx"><thead><tr><th><input type="checkbox" class="allChk" checked></th><th>Date</th><th>Description</th><th>Category guess</th><th class="num">Amount</th></tr></thead><tbody>
-      ${p.rows.map((r, j) => `<tr data-r="${j}" class="${r.unsure || r.mismatch ? 'unsure' : ''} ${r.dup ? 'dup' : ''}"><td><input type="checkbox" class="rowChk" ${r.include ? 'checked' : ''}></td>
-        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}</td>
+      ${p.rows.map((r, j) => `<tr data-r="${j}" class="${r.unsure || r.mismatch || r.dateGuess ? 'unsure' : ''} ${r.dup ? 'dup' : ''}"><td><input type="checkbox" class="rowChk" ${r.include ? 'checked' : ''}></td>
+        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
         <td class="muted">${r.categoryId ? h(cat(r.categoryId).name) : '<i>needs review</i>'}</td>
         <td class="num nowrap ${r.dir === 'credit' ? 'pos' : ''}"><button class="pDir">${r.dir === 'credit' ? '+' : '−'}</button>${money(r.amount, true)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -1557,7 +1757,7 @@ else if (typeof exports === 'object')
     return ocrReady;
   }
   function fixOcrText(t) {
-    t = t.replace(/(^|[^A-Z])UP[1lI|][1lI|]?(?=[\/\-\s]|$)/g, '$1UPI').replace(/(\d)[,.] (\d{2,3})/g, '$1,$2');
+    t = t.replace(/(^|[^A-Z])UP[1lI|][1lI|]?(?=[\/\-\s]|$)/g, '$1UPI').replace(/(^|[^A-Z])UP[1lI|](?=\d{6,})/g, '$1UPI').replace(/(\d)[,.] (\d{2,3})/g, '$1,$2');
     if (/\d/.test(t) && /^[\d,.OoIl|\s₹-]+(\s?(cr|dr|c|d))?$/i.test(t) && /[.,][\dOoIl|]{2}(\s?(cr|dr|c|d))?$/i.test(t))
       t = t.replace(/[Oo](?=[\d,.Oo]|$)/g, '0').replace(/[Il|]/g, '1').replace(/\s+(?=[\d,.])/g, '');
     return t;
@@ -1599,6 +1799,34 @@ else if (typeof exports === 'object')
       pages.push({ items });
     }
     return pages;
+  }
+
+  /** Past import vs. the statement's printed totals, using the transactions as they are now. */
+  function importCheck(im) {
+    if (!im.checked) return '<span class="muted">Not checked — imported before the totals check existed. Undo and import again to check it.</span>';
+    if (!im.totals) return '<span class="muted">The statement has no totals the app could read.</span>';
+    const ts = S.txns.filter(t => t.importId === im.id);
+    const out = ts.filter(t => t.dir === 'debit').reduce((s2, t) => s2 + t.amount, 0) + (im.skippedOut || 0);
+    const inn = ts.filter(t => t.dir === 'credit').reduce((s2, t) => s2 + t.amount, 0) + (im.skippedIn || 0);
+    const bad = [];
+    if (im.totals.debit != null && Math.abs(out - im.totals.debit) >= 0.5) bad.push(`money out ${money(out, true)} vs statement ${money(im.totals.debit, true)}`);
+    if (im.totals.credit != null && Math.abs(inn - im.totals.credit) >= 0.5) bad.push(`money in ${money(inn, true)} vs statement ${money(im.totals.credit, true)}`);
+    return bad.length ? `<span class="err">⚠ Doesn't match: ${h(bad.join('; '))}${im.unticked ? ` (you unticked ${im.unticked} row${im.unticked > 1 ? 's' : ''} at import)` : ''}</span>`
+      : '<span class="pos">✓ Matches the statement\'s totals</span>';
+  }
+
+  /** Compare what was read with the totals printed on the statement. */
+  function totalsCheck(p) {
+    const all = p.rows;
+    const out = all.filter(r => r.dir === 'debit').reduce((s2, r) => s2 + r.amount, 0), inn = all.filter(r => r.dir === 'credit').reduce((s2, r) => s2 + r.amount, 0);
+    const T = p.totals;
+    if (!T) return `<p class="muted small">This statement doesn't print totals the app could find, so compare money in / out with your statement's summary yourself. Untick anything that isn't a real transaction.</p>`;
+    const parts = [], bad = [];
+    if (T.debit != null) { const d = Math.round((out - T.debit) * 100) / 100; parts.push(`money out ${money(T.debit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money out: the app found ${money(out, true)}, statement says ${money(T.debit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
+    if (T.credit != null) { const d = Math.round((inn - T.credit) * 100) / 100; parts.push(`money in ${money(T.credit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money in: the app found ${money(inn, true)}, statement says ${money(T.credit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
+    return bad.length
+      ? `<div class="warnbox"><b>⚠ Doesn't match the statement's totals.</b><br>${bad.map(h).join('<br>')}<br><span class="small">A row may be missing or have the wrong amount, or money in/out the wrong way round. Fix it with the +/− buttons or untick extra rows, and this check updates. Rows marked "check …" are the likely culprits.</span></div>`
+      : `<p class="okline">✓ Matches the statement's totals (${parts.join(' · ')}).</p>`;
   }
 
   async function readPdf(file) {
@@ -1649,7 +1877,7 @@ else if (typeof exports === 'object')
       return row;
     });
     if (pages.ocr) r.warnings.unshift('This statement is an image, so it was read with text recognition. Check the money in / money out totals against your statement before importing.');
-    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr };
+    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals };
   }
   const dupKey = t => `${t.date}|${t.amount.toFixed(2)}|${t.dir}|${t.desc.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40)}`;
 
@@ -1673,7 +1901,9 @@ else if (typeof exports === 'object')
   }
   function commitPending(i) {
     const p = pending[i];
-    const imp = { id: uid(), accountId: p.accountId, file: p.file, at: new Date().toISOString(), count: 0 };
+    const sumDup = dir => p.rows.filter(r => !r.include && r.dup && r.dir === dir).reduce((s2, r) => s2 + r.amount, 0);
+    const imp = { id: uid(), accountId: p.accountId, file: p.file, at: new Date().toISOString(), count: 0, ocr: !!p.ocr, totals: p.totals || null, checked: true,
+      skippedOut: Math.round(sumDup('debit') * 100) / 100, skippedIn: Math.round(sumDup('credit') * 100) / 100, unticked: p.rows.filter(r => !r.include && !r.dup).length };
     let seq = S.txns.length;
     const added = [];
     for (const r of p.rows) {
@@ -1837,10 +2067,17 @@ else if (typeof exports === 'object')
         <div class="formrow"><input id="sAcctName" placeholder="New account name"><select id="sAcctType"><option value="bank">Bank account</option><option value="card">Credit card</option><option value="other">Cash / wallet / other</option></select><button id="sAcctAdd">Add</button></div></section>
       <section class="card"><h3>Categories</h3>
         <p class="muted small">"For CA" decides which group a category lands in on the For CA tab: one for money going out, one for money coming in (e.g. a mutual fund purchase vs. a redemption).</p>
-        <table class="mini cats"><tr class="muted small"><td>Name</td><td>Type</td><td>For CA – money out</td><td>For CA – money in</td><td></td><td></td></tr>${S.categories.map(c => `<tr data-cat="${c.id}"><td><input class="catName" value="${h(c.name)}"></td>
+        <div class="formrow"><span class="muted small">Order: use ↑ ↓ to move a category within its group. Lists everywhere in the app follow this order.</span><button id="catSortAZ">Sort A–Z</button></div>
+        <table class="mini cats">${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investments'], ['transfer', 'Transfers']].map(([ty, label]) => {
+          const list = S.categories.filter(c => c.type === ty);
+          if (!list.length) return '';
+          return `<tr class="cathead"><td colspan="7"><b>${label}</b></td></tr>` + list.map((c, i) => `<tr data-cat="${c.id}">
+          <td class="nowrap ord"><button class="icon catTop" title="Move to top" ${i === 0 ? 'disabled' : ''}>⤒</button><button class="icon catUp" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="icon catDown" title="Move down" ${i === list.length - 1 ? 'disabled' : ''}>↓</button></td>
+          <td><input class="catName" value="${h(c.name)}"></td>
           <td><select class="catType">${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investment'], ['transfer', 'Transfer (ignored in totals)']].map(([v, l]) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
-          <td><select class="catTaxOut">${groupOptions(c.taxOut)}</select></td><td><select class="catTaxIn">${groupOptions(c.taxIn)}</select></td>
-          <td class="num muted">${S.txns.filter(t => t.categoryId === c.id).length} txns</td><td><button class="icon delCat" title="Delete category">🗑</button></td></tr>`).join('')}</table>
+          <td><select class="catTaxOut" title="For CA – money out">${groupOptions(c.taxOut)}</select></td><td><select class="catTaxIn" title="For CA – money in">${groupOptions(c.taxIn)}</select></td>
+          <td class="num muted">${S.txns.filter(t => t.categoryId === c.id).length} txns</td><td><button class="icon delCat" title="Delete category">🗑</button></td></tr>`).join('');
+        }).join('')}</table>
         <div class="formrow"><input id="sCatName" placeholder="New category name"><select id="sCatType"><option value="expense">Spending</option><option value="income">Income</option><option value="investment">Investment</option><option value="transfer">Transfer</option></select><button id="sCatAdd">Add</button></div></section>
       <section class="card"><h3>Backup & privacy</h3>
         <p>Your data lives only in this browser's storage on this computer. <b>Clearing browser data deletes it</b>, so export a backup now and then (keep it somewhere safe — it contains your transactions).</p>
@@ -1924,10 +2161,11 @@ else if (typeof exports === 'object')
     if (pr && el.classList.contains('linkBtn')) { linkPair(txById(pr.dataset.d), txById(pr.dataset.c)); save(); render(); return toast('Linked as a transfer.'); }
     if (pr && el.classList.contains('notPairBtn')) { pr.remove(); return; }
     const grp = el.closest('.group');
+    if (grp && el.classList.contains('oneToggle')) { const k = grp.dataset.key; reviewOpen.has(k) ? reviewOpen.delete(k) : reviewOpen.add(k); return render(); }
     if (grp && el.classList.contains('gApply')) {
       const c = $('.gCat', grp).value; if (!c) return toast('Pick a category first.', { error: true });
       const key = grp.dataset.key;
-      const members = S.txns.filter(x => !x.categoryId && (x.mkey || merchantKey(x.desc)) === key);
+      const members = S.txns.filter(x => !x.categoryId && reviewVisible(x) && (x.mkey || merchantKey(x.desc)) === key);
       let n = members.length;
       if ($('.gRemember', grp).checked) {
         const r = addRule($('.gPat', grp).value, c, $('.gDir', grp).value);
@@ -1977,6 +2215,30 @@ else if (typeof exports === 'object')
       for (const x of S.txns.filter(x => x.accountId === a.id && x.linkId)) unlink(x);
       S.txns = S.txns.filter(t => t.accountId !== a.id); S.imports = S.imports.filter(i => i.accountId !== a.id); S.accounts = S.accounts.filter(x => x !== a); save(); return render();
     }
+    const cro = el.closest('tr[data-cat]');
+    if (cro && el.classList.contains('catTop')) {
+      const c = cat(cro.dataset.cat), firstSame = S.categories.find(x => x.type === c.type);
+      if (firstSame === c) return;
+      S.categories.splice(S.categories.indexOf(c), 1);
+      S.categories.splice(S.categories.indexOf(firstSame), 0, c);
+      save(); render(); return toast(`${c.name} moved to the top.`);
+    }
+    if (cro && (el.classList.contains('catUp') || el.classList.contains('catDown'))) {
+      const c = cat(cro.dataset.cat), same = S.categories.filter(x => x.type === c.type);
+      const j = same.indexOf(c) + (el.classList.contains('catUp') ? -1 : 1);
+      if (j < 0 || j >= same.length) return;
+      const a = S.categories.indexOf(c), b = S.categories.indexOf(same[j]);
+      [S.categories[a], S.categories[b]] = [S.categories[b], S.categories[a]];
+      save(); render();
+      const btn = $(`tr[data-cat="${c.id}"] .${el.classList.contains('catUp') ? 'catUp' : 'catDown'}`); if (btn && !btn.disabled) btn.focus();
+      return;
+    }
+    if (el.id === 'catSortAZ') {
+      if (!confirm('Sort every category group alphabetically? Your current order will be replaced.')) return;
+      const order = ['expense', 'income', 'investment', 'transfer'];
+      S.categories.sort((a, b) => (order.indexOf(a.type) - order.indexOf(b.type)) || a.name.localeCompare(b.name));
+      save(); return render();
+    }
     if (el.id === 'sCatAdd') {
       const name = $('#sCatName').value.trim(); if (!name) return; const type = $('#sCatType').value;
       const d = { expense: ['personal', 'not_income'], income: ['other_inc', 'other_inc'], investment: ['inv_buy', 'inv_redeem'], transfer: ['ignore', 'ignore'] }[type];
@@ -2021,6 +2283,14 @@ else if (typeof exports === 'object')
     if (el.id === 'fCat') { F.cat = el.value; return render(); }
     if (el.id === 'file') { handleFiles(Array.from(el.files)); el.value = ''; return; }
     if (el.id === 'impAcct') { importAcct = el.value; return render(); }
+    if (el.id === 'rfMonth') { RF.month = el.value; return render(); }
+    if (el.id === 'rfAcct') { RF.acct = el.value; return render(); }
+    if (el.classList.contains('oneCat') && el.value) {
+      const t = txById(el.closest('tr[data-id]').dataset.id);
+      t.categoryId = el.value; t.catBy = 'user'; t.ruleId = null;
+      linkTransfers(); save(); render();
+      return toast(`${fmtDate(t.date)} ${money(t.amount, true)} → ${cat(el.value).name}.`);
+    }
     const row = el.closest('tr[data-id]');
     if (row && el.classList.contains('catSel')) return setCategory(txById(row.dataset.id), el.value);
     const rl = el.closest('tr[data-rule]');
@@ -2071,6 +2341,7 @@ else if (typeof exports === 'object')
   });
 
   // expose for testing
+  for (const t of S.txns) t.mkey = merchantKey(t.desc);
   if (S._reapply) { delete S._reapply; applyRules(); linkTransfers(); save(); }
   window.__mt = { get state() { return S; }, render };
   render();
