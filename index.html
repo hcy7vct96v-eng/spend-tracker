@@ -175,7 +175,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.29-2345';</script>
+<script>window.APP_VERSION = '2026.11.30-0048';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -803,23 +803,62 @@ else if (typeof exports === 'object')
     return { debit: pick.debit, credit: pick.credit, source: pick === tt ? `"${source}"` : source };
   }
 
+  /** All "label → amount" pairs on the page: summary tables, "Label ..... 1,234.00" lines, and label-over-value pairs. */
+  function labelValuePairs(allLines) {
+    const out = [];
+    const isAmt = c => parseAmount(c.text);
+    for (let i = 0; i < allLines.length; i++) {
+      const L = allLines[i];
+      if (matchDateLoose(L.cells[0].text)) continue;            // transaction rows are not summaries
+      const amts = L.cells.filter(isAmt);
+      // (b) same line: "Payments & credits   3,031.50"
+      if (amts.length === 1) {
+        const v = amts[0], lab = L.cells.filter(c => c !== v && c.x < v.x).map(c => c.text).join(' ').trim();
+        if (/[a-z]{3}/i.test(lab)) out.push({ label: lab, a: parseAmount(v.text), kind: 'line' });
+        continue;
+      }
+      if (amts.length) continue;
+      const N = allLines[i + 1];
+      if (!N || N.page !== L.page || L.y - N.y > 22) continue;
+      const vals = N.cells.filter(isAmt);
+      if (!vals.length) continue;
+      const U = allLines[i - 1] && allLines[i - 1].page === L.page && allLines[i - 1].y - L.y <= 16 && !allLines[i - 1].cells.some(isAmt) ? allLines[i - 1] : null;
+      for (const v of vals) {
+        const vc = v.x + v.w / 2;
+        const near = line => { let best = null, bd = 1e9; for (const c of line.cells) { const d = Math.min(Math.abs(c.x + c.w / 2 - vc), Math.abs(c.x - v.x), Math.abs(c.x + c.w - (v.x + v.w))); if (d < bd) { bd = d; best = c; } } return bd <= 70 ? best : null; };
+        const a = near(L), b = U ? near(U) : null;
+        const label = [b && b.text, a && a.text].filter(Boolean).join(' ');
+        if (label) out.push({ label, a: parseAmount(v.text), kind: vals.length > 1 ? 'table' : 'stack' });
+      }
+    }
+    return out;
+  }
+  const RE_PAIR_SKIP = /limit|minimum|available|reward|points|cash\s*advance|emi|loan|savings|cashback\s+earned/i;
+  /** Card statements: totals and balances from the summary, whatever style it's printed in. */
+  function cardSummary(allLines) {
+    const r = { debit: null, credit: null, opening: null, closing: null, dLabels: [], cLabel: null };
+    const extras = {};
+    for (const p of labelValuePairs(allLines)) {
+      const l = p.label.replace(/\s+/g, ' ').trim(), v = p.a.value;
+      if (RE_PAIR_SKIP.test(l)) continue;
+      if (/opening|previous\s+(balance|statement|outstanding|due)|last\s+statement\s+bal/i.test(l)) { if (r.opening == null) r.opening = v; continue; }
+      if (/total\s+(amount\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance/i.test(l)) { if (r.closing == null) r.closing = v; continue; }
+      if (/due|balance|outstanding/i.test(l)) continue;
+      if (/payment|credit|refund|reversal/i.test(l)) { if (r.credit == null) { r.credit = v; r.cLabel = l; } continue; }
+      if (/purchase|spend|debit|transaction/i.test(l)) { if (r.debit == null) { r.debit = v; r.dLabels.push(l); } continue; }
+      if (/fee|charge|interest|tax|gst|finance/i.test(l)) { const k = l.toLowerCase().replace(/[^a-z]/g, ''); if (!(k in extras)) extras[k] = { v, l }; }
+    }
+    // separately printed fees / interest / GST belong to money out too (unless the main label already says "other charges")
+    if (r.debit != null && !/charge|fee/i.test(r.dLabels[0] || '')) for (const k in extras) { r.debit = Math.round((r.debit + extras[k].v) * 100) / 100; r.dLabels.push(extras[k].l); }
+    return r;
+  }
+
   /** Opening and closing balance as printed on the statement (for the balance equation check). */
   function findBalances(allLines, isCard, openingFromRows) {
     let opening = null, closing = null;
     const val = c => { const a = parseAmount(c.text); return a ? (a.suffix === 'dr' && !isCard ? -a.value : a.value) : null; };
     if (isCard) {
-      // summary table: "Opening balance | Purchase & other charges | Payment & other credits | Net outstanding balance"
-      for (let i = 0; i < allLines.length - 1; i++) {
-        const L = allLines[i], N = allLines[i + 1];
-        if (L.cells.some(c => parseAmount(c.text)) || N.page !== L.page || L.y - N.y > 22) continue;
-        for (const v of N.cells) {
-          const x = val(v); if (x == null) continue;
-          let lab = null, bd = 1e9; for (const c of L.cells) { const d = Math.abs(c.x + c.w / 2 - (v.x + v.w / 2)); if (d < bd) { bd = d; lab = c; } }
-          if (!lab || bd > 70) continue;
-          if (/opening|previous\s+bal/i.test(lab.text) && opening == null) opening = x;
-          else if (/net\s+outstanding|closing|new\s+balance|total\s+(amount\s+)?due|total\s+outstanding/i.test(lab.text) && closing == null) closing = x;
-        }
-      }
+      const cs = cardSummary(allLines); opening = cs.opening; closing = cs.closing;
     } else {
       opening = openingFromRows;
       for (const L of allLines) if (/closing\s+bal/i.test(L.text)) { const a = L.cells.map(val).filter(x => x != null); if (a.length) closing = a[a.length - 1]; }
@@ -1067,7 +1106,12 @@ else if (typeof exports === 'object')
     if (guessed) warnings.push(`${guessed} row(s): couldn't tell debit from credit for sure — please check the highlighted rows.`);
     if (!txns.length) warnings.push('No transactions found. This layout may not be supported yet — use "Copy masked layout" and share it so the parser can be improved.');
 
-    const tot = findTotals(allLines), bals = findBalances(allLines, isCard, opening);
+    let tot = findTotals(allLines);
+    if (isCard) {
+      const cs = cardSummary(allLines);
+      if (cs.debit != null || cs.credit != null) tot = { debit: cs.debit, credit: cs.credit, source: [cs.dLabels.length && cs.dLabels.map(x => `"${x.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`).join(' + '), cs.cLabel && `"${cs.cLabel.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`].filter(Boolean).join(' and ') };
+    }
+    const bals = findBalances(allLines, isCard, opening);
     return {
       totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
       txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', dateGuess: !!t.dateGuess, how: t.how })),
@@ -1707,6 +1751,7 @@ else if (typeof exports === 'object')
   // ---------- Import ----------
   let pending = []; // parsed files awaiting confirmation
   let recheckId = null;
+  let importErrors = [];
   let importAcct = null;
   function renderImport() {
     if (!importAcct || !acct(importAcct)) importAcct = S.accounts[0] ? S.accounts[0].id : null;
@@ -1725,6 +1770,7 @@ else if (typeof exports === 'object')
         <label id="drop" class="drop ${importAcct ? '' : 'disabled'}"><input type="file" id="file" accept="application/pdf,.pdf" multiple ${importAcct ? '' : 'disabled'}>
           <b>Drop PDF statements here</b> or click to choose<br><span class="muted small">Read on this computer only · password-protected PDFs are fine</span></label>
       </section>
+      ${importErrors.map((x, i) => `<div class="warnbox"><b>Couldn't read ${h(x.file)}</b><br>${h(x.msg)}<br><button class="link dismissErr" data-i="${i}">dismiss</button></div>`).join('')}
       <div id="pending">${pending.map(renderPending).join('')}</div>
       ${S.imports.length ? `<section class="card"><h3>Past imports</h3>
         <p class="muted small">Each import is checked against the totals printed on the statement, using the transactions you have now. <b>Re-check</b> re-reads the totals from the PDF (pick the same file) without changing anything. If it still shows ⚠, use Undo and import the file again.</p>
@@ -1888,7 +1934,7 @@ else if (typeof exports === 'object')
       const parts = [];
       if (T.debit != null) { const d = Math.round((out - T.debit) * 100) / 100; parts.push(`money out ${money(T.debit, true)}`); if (Math.abs(d) >= 0.5) res.bad.push(`money out: found ${money(out, true)}, statement says ${money(T.debit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
       if (T.credit != null) { const d = Math.round((inn - T.credit) * 100) / 100; parts.push(`money in ${money(T.credit, true)}`); if (Math.abs(d) >= 0.5) res.bad.push(`money in: found ${money(inn, true)}, statement says ${money(T.credit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
-      res.checks.push(`totals ${T.source ? 'from the ' + T.source + ' line' : ''} (${parts.join(' · ')})`);
+      res.checks.push(`totals${T.source ? ' from the ' + T.source + (/ and | \+ /.test(T.source) ? ' lines' : ' line') : ''} (${parts.join(' · ')})`);
     }
     if (T.opening != null && T.closing != null) {
       const expect = T.card ? T.opening + out - inn : T.opening + inn - out;
@@ -1909,7 +1955,8 @@ else if (typeof exports === 'object')
       : `<p class="okline">✓ Adds up with the statement.</p><p class="muted small" style="margin-top:-6px">Checked: ${h(r.checks.join('; '))}.</p>`;
   }
 
-  async function readPdf(file) {
+  /** Read a PDF's text. Falls back to text recognition when the PDF has no text, garbled text, or text the reader can't use. */
+  async function readPdf(file, type) {
     const data = new Uint8Array(await file.arrayBuffer());
     const task = pdfjsLib.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, stopAtErrors: false });
     task.onPassword = (updatePassword, reason) => {
@@ -1918,19 +1965,26 @@ else if (typeof exports === 'object')
       });
     };
     const doc = await task.promise;
-    const pages = [];
-    pages.numPages = doc.numPages;
-    for (let i = 1; i <= doc.numPages; i++) {
-      const tc = await (await doc.getPage(i)).getTextContent();
-      pages.push({ items: tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) })) });
-    }
-    const chars = pages.reduce((n, pg) => n + pg.items.reduce((m, it) => m + (it.str || '').replace(/\s/g, '').length, 0), 0);
-    if (chars < 20 && doc.numPages) {
-      try { const op = await ocrPages(doc, file.name); op.ocr = true; doc.destroy(); return op; }
-      catch (e) { console.error(e); toast(`Text recognition failed: ${e.message}`, { error: true }); }
-    }
-    doc.destroy();
-    return pages;
+    try {
+      const pages = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        const tc = await (await doc.getPage(i)).getTextContent();
+        pages.push({ items: tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) })) });
+      }
+      const all = pages.map(pg => pg.items.map(i => i.str).join('')).join('').replace(/\s/g, '');
+      const readable = (all.match(/[A-Za-z0-9.,\/\-:]/g) || []).length;
+      let reason = null;
+      if (all.length < 20) reason = 'notext';
+      else if (readable / all.length < 0.6) reason = 'garbled';
+      else if (!parseStatement(pages, { accountType: type }).txns.length) reason = 'nothing';
+      if (!reason || !doc.numPages) return pages;
+      try {
+        if (reason !== 'notext') toast(`${file.name}: the text inside this PDF isn't usable${reason === 'garbled' ? ' (unusual font encoding)' : ''} — reading the pages as images instead…`);
+        const op = await ocrPages(doc, file.name); op.ocr = true; op.ocrReason = reason;
+        if (reason === 'nothing' && !parseStatement(op, { accountType: type }).txns.length) return pages;   // images didn't help either
+        return op;
+      } catch (e) { console.error(e); toast(`Text recognition failed: ${e.message}`, { error: true }); return pages; }
+    } finally { doc.destroy(); }
   }
   function buildPending(file, pages, accountId, type) {
     const r = parseStatement(pages, { accountType: type });
@@ -1956,7 +2010,7 @@ else if (typeof exports === 'object')
       row.categoryId = rule ? rule.categoryId : null; row.ruleId = rule ? rule.id : null;
       return row;
     });
-    if (pages.ocr) r.warnings.unshift('This statement is an image, so it was read with text recognition. Check the money in / money out totals against your statement before importing.');
+    if (pages.ocr) r.warnings.unshift(pages.ocrReason && pages.ocrReason !== 'notext' ? 'The text stored inside this PDF wasn\'t usable, so the pages were read as images (text recognition). Check the totals before importing.' : 'This statement is an image, so it was read with text recognition. Check the totals before importing.');
     return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals };
   }
   const dupKey = t => `${t.date}|${t.amount.toFixed(2)}|${t.dir}|${t.desc.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40)}`;
@@ -1967,15 +2021,19 @@ else if (typeof exports === 'object')
     for (const f of files) {
       if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { toast(`${f.name} isn't a PDF.`, { error: true }); continue; }
       toast(`Reading ${f.name}…`);
+      importErrors = importErrors.filter(x => x.file !== f.name);
       try {
-        const pages = await readPdf(f);
+        const pages = await readPdf(f, a.type === 'card' ? 'card' : 'bank');
         pending.push(buildPending(f.name, pages, a.id, a.type === 'card' ? 'card' : 'bank'));
         $('#toast').classList.add('hidden');
         render();
       } catch (e) {
         console.error(e);
-        if (e && e.name === 'PasswordException') toast(`Skipped ${f.name} (no password entered).`, { error: true });
-        else toast(`Couldn't read ${f.name}: ${e && e.message || e}`, { error: true });
+        const msg = e && e.name === 'PasswordException' ? 'Skipped: no password was entered.'
+          : e && /invalid pdf|unexpected|xref|corrupt/i.test(e.message || '') ? `This file doesn't look like a complete PDF (${e.message}). Try downloading it again.`
+          : `${(e && e.message) || e}`;
+        importErrors.push({ file: f.name, msg }); render();
+        toast(`Couldn't read ${f.name}.`, { error: true });
       }
     }
   }
@@ -2275,6 +2333,7 @@ else if (typeof exports === 'object')
     }
 
     // import
+    if (el.classList.contains('dismissErr')) { importErrors.splice(+el.dataset.i, 1); return render(); }
     if (el.id === 'newAcctBtn') {
       const name = $('#newAcctName').value.trim(); if (!name) return toast('Give the account a name.', { error: true });
       const a = { id: uid(), name, type: $('#newAcctType').value }; S.accounts.push(a); importAcct = a.id; save(); return render();
@@ -2392,7 +2451,7 @@ else if (typeof exports === 'object')
       if (!f || !im) return;
       const a = acct(im.accountId);
       toast(`Reading ${f.name}…`);
-      readPdf(f).then(pages => {
+      readPdf(f, a && a.type === 'card' ? 'card' : 'bank').then(pages => {
         const r = parseStatement(pages, { accountType: a && a.type === 'card' ? 'card' : 'bank' });
         im.totals = r.totals || null; im.checked = true; im.ocr = !!pages.ocr;
         if (f.name !== im.file) im.recheckedWith = f.name;
@@ -2473,7 +2532,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.29-2345';
+window.APP_VERSION = '2026.11.30-0048';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
