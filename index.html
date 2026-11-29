@@ -175,7 +175,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-0048';</script>
+<script>window.APP_VERSION = '2026.11.30-0123';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -516,10 +516,10 @@ else if (typeof exports === 'object')
 (function (root) {
   'use strict';
   const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
-  const RE_NUMDATE = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?=\s|$)/;
-  const RE_ISODATE = /^(\d{4})-(\d{2})-(\d{2})(?=\s|$)/;
-  const RE_TXTDATE = /^(\d{1,2})[\s\-\/]?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s\-\/,']*(\d{4}|\d{2})?(?=\s|$)/i;
-  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:₹|rs\.?|inr)?\s*(-)?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
+  const RE_NUMDATE = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?=[\s\]\[|)}.,;:]|$)/;
+  const RE_ISODATE = /^(\d{4})-(\d{2})-(\d{2})(?=[\s\]\[|)}.,;:]|$)/;
+  const RE_TXTDATE = /^(\d{1,2})[\s\-\/]?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s\-\/,']*(\d{4}|\d{2})?(?=[\s\]\[|)}.,;:]|$)/i;
+  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:(\+)|(-|−))?\s*(?:₹|rs\.?|inr)?\s*(?:(\+)|(-|−))?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
   const RE_SUFFIX = /^\(?(cr|dr|c|d|c\s?r|d\s?r|gr|cy|ct)\)?[.,']?$/i;
   const normSuffix = t => { const x = t.replace(/[^a-z]/gi, '').toLowerCase(); return /^(cr|c|gr|cy|ct)$/.test(x) ? 'cr' : /^(dr|d)$/.test(x) ? 'dr' : null; };
   const RE_CREDIT_WORDS = /\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|CASH BACK|PAYMENT RECEIVED|THANK YOU|CREDIT ADJ\w*|WAIVER|WAIVED|CREDIT VOUCHER|CHARGEBACK)\b/i;
@@ -591,10 +591,11 @@ else if (typeof exports === 'object')
       if (!n) return null;
       return { value: parseFloat(n[1].replace(/,/g, '')), suffix: normSuffix(n[2]), negative: false, noDec: true };
     }
-    const value = parseFloat(m[4].replace(/,/g, ''));
+    const value = parseFloat(m[7].replace(/,/g, ''));
     if (!isFinite(value)) return null;
-    const suffix = m[6] ? normSuffix(m[6]) : m[1] ? normSuffix(m[1]) : null;
-    const negative = !!m[2] || (!!m[3] && !!m[5]);
+    const suffix = m[9] ? normSuffix(m[9]) : m[1] ? normSuffix(m[1]) : null;
+    const negative = !!(m[3] || m[5]) || (!!m[6] && !!m[8]);
+    if (m[2] || m[4]) return { value, suffix: suffix || 'cr', negative, plus: true };
     return { value, suffix, negative };
   }
 
@@ -804,7 +805,16 @@ else if (typeof exports === 'object')
   }
 
   /** All "label → amount" pairs on the page: summary tables, "Label ..... 1,234.00" lines, and label-over-value pairs. */
-  function labelValuePairs(allLines) {
+  function labelValuePairs(rawLines) {
+    // lines only a few points apart belong to the same row (scans often split them)
+    const allLines = [];
+    for (const l of rawLines) {
+      const prev = allLines[allLines.length - 1];
+      const kind = line => { const n = line.cells.filter(c => parseAmount(c.text)).length; return n === 0 ? 'labels' : n === line.cells.length ? 'values' : 'mixed'; };
+      if (prev && prev.page === l.page && prev.y - l.y <= 4.5 && kind(prev) === kind(l) && kind(l) !== 'mixed') {
+        prev.cells = prev.cells.concat(l.cells).sort((a, b) => a.x - b.x); prev.text = prev.cells.map(c => c.text).join(' ');
+      } else allLines.push({ ...l, cells: l.cells.slice() });
+    }
     const out = [];
     const isAmt = c => parseAmount(c.text);
     for (let i = 0; i < allLines.length; i++) {
@@ -814,7 +824,7 @@ else if (typeof exports === 'object')
       // (b) same line: "Payments & credits   3,031.50"
       if (amts.length === 1) {
         const v = amts[0], lab = L.cells.filter(c => c !== v && c.x < v.x).map(c => c.text).join(' ').trim();
-        if (/[a-z]{3}/i.test(lab)) out.push({ label: lab, a: parseAmount(v.text), kind: 'line' });
+        if (/[a-z]{3}/i.test(lab)) out.push({ label: lab, a: parseAmount(v.text), raw: v.text, kind: 'line', page: L.page });
         continue;
       }
       if (amts.length) continue;
@@ -825,40 +835,89 @@ else if (typeof exports === 'object')
       const U = allLines[i - 1] && allLines[i - 1].page === L.page && allLines[i - 1].y - L.y <= 16 && !allLines[i - 1].cells.some(isAmt) ? allLines[i - 1] : null;
       for (const v of vals) {
         const vc = v.x + v.w / 2;
-        const near = line => { let best = null, bd = 1e9; for (const c of line.cells) { const d = Math.min(Math.abs(c.x + c.w / 2 - vc), Math.abs(c.x - v.x), Math.abs(c.x + c.w - (v.x + v.w))); if (d < bd) { bd = d; best = c; } } return bd <= 70 ? best : null; };
+        const near = line => {
+          // all heading pieces sitting over this figure (a scan may split "TOTAL AMOUNT DUE" into several pieces)
+          const over = line.cells.filter(c => c.x < v.x + v.w + 18 && c.x + c.w > v.x - 18);
+          if (over.length) return { text: over.map(c => c.text).join(' ') };
+          let best = null, bd = 1e9; for (const c of line.cells) { const d = Math.min(Math.abs(c.x + c.w / 2 - vc), Math.abs(c.x - v.x), Math.abs(c.x + c.w - (v.x + v.w))); if (d < bd) { bd = d; best = c; } } return bd <= 70 ? best : null;
+        };
         const a = near(L), b = U ? near(U) : null;
         const label = [b && b.text, a && a.text].filter(Boolean).join(' ');
-        if (label) out.push({ label, a: parseAmount(v.text), kind: vals.length > 1 ? 'table' : 'stack' });
+        if (label) out.push({ label, a: parseAmount(v.text), raw: v.text, kind: vals.length > 1 ? 'table' : 'stack', page: L.page });
       }
     }
     return out;
   }
-  const RE_PAIR_SKIP = /limit|minimum|available|reward|points|cash\s*advance|emi|loan|savings|cashback\s+earned/i;
-  /** Card statements: totals and balances from the summary, whatever style it's printed in. */
-  function cardSummary(allLines) {
-    const r = { debit: null, credit: null, opening: null, closing: null, dLabels: [], cLabel: null };
-    const extras = {};
-    for (const p of labelValuePairs(allLines)) {
-      const l = p.label.replace(/\s+/g, ' ').trim(), v = p.a.value;
-      if (RE_PAIR_SKIP.test(l)) continue;
-      if (/opening|previous\s+(balance|statement|outstanding|due)|last\s+statement\s+bal/i.test(l)) { if (r.opening == null) r.opening = v; continue; }
-      if (/total\s+(amount\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance/i.test(l)) { if (r.closing == null) r.closing = v; continue; }
-      if (/due|balance|outstanding/i.test(l)) continue;
-      if (/payment|credit|refund|reversal/i.test(l)) { if (r.credit == null) { r.credit = v; r.cLabel = l; } continue; }
-      if (/purchase|spend|debit|transaction/i.test(l)) { if (r.debit == null) { r.debit = v; r.dLabels.push(l); } continue; }
-      if (/fee|charge|interest|tax|gst|finance/i.test(l)) { const k = l.toLowerCase().replace(/[^a-z]/g, ''); if (!(k in extras)) extras[k] = { v, l }; }
+  const RE_PAIR_SKIP_HARD = /limit|minimum|available|reward|points|cash\s*advance/i;
+  const RE_PAIR_SKIP_SOFT = /\bemi\b|loan|savings|cashback\s+earned/i;
+  const RE_PAIR_SKIP = { test: l => RE_PAIR_SKIP_HARD.test(l) || (RE_PAIR_SKIP_SOFT.test(l) && !/purchase|debit|payment|opening|previous|total\s+(amount\s+)?due/i.test(l)) };
+  /** Possible true values of a printed figure: as read, and - if it looks like "₹" was read as a digit - without its first digit. */
+  function candidates(a, raw) {
+    const out = [a.value];
+    const t = (raw || '').replace(/^\s*[+]?\s*/, '');
+    if (/^\d{3},\d{3}\.\d{2}$/.test(t) || /^[2-7]\d{1,2},\d{2},\d{3}\.\d{2}$/.test(t) || /^[2-7]\d{1,3}\.\d{2}$/.test(t) || /^[2-7]\d{1,2},\d{3}\.\d{2}$/.test(t)) {
+      const alt = parseFloat(t.slice(1).replace(/^,/, '').replace(/,/g, ''));
+      if (isFinite(alt) && alt > 0) out.push(alt);
     }
-    // separately printed fees / interest / GST belong to money out too (unless the main label already says "other charges")
-    if (r.debit != null && !/charge|fee/i.test(r.dLabels[0] || '')) for (const k in extras) { r.debit = Math.round((r.debit + extras[k].v) * 100) / 100; r.dLabels.push(extras[k].l); }
-    return r;
+    return out;
+  }
+  /** Card statements: totals and balances from the summary, whatever style it's printed in. */
+  function cardSummary(allLines, found) {
+    const slots = { opening: [], closing: [], debit: [], credit: [] }, extras = {};
+    const EXAMPLE = /^\s*[a-h]\)\s|^\s*\(?[ivx]+\)\s|e\.g\.|example|illustrat|for instance|\bif you\b/i;
+    for (const p of labelValuePairs(allLines)) {
+      const l = p.label.replace(/\s+/g, ' ').trim();
+      if (RE_PAIR_SKIP.test(l) || EXAMPLE.test(l)) continue;
+      const c = { vals: candidates(p.a, p.raw), l, page: p.page || 1 };
+      const add = k => { if (slots[k].length < 3) slots[k].push(c); };
+      if (/opening|previous\s+(balance|statement|outstanding|due)|last\s+statement\s+bal/i.test(l)) { add('opening'); continue; }
+      if (/total\s+(amount\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance|net\s+balance|^total\s+due/i.test(l)) { add('closing'); continue; }
+      if (/minimum|due|balance|outstanding/i.test(l)) continue;
+      if (/payment|credit|refund|reversal|received|repayment/i.test(l)) { add('credit'); continue; }
+      if (/purchase|spend|debit|transaction/i.test(l)) { add('debit'); continue; }
+      if (/fee|charge|interest|tax|gst|finance|withdrawal/i.test(l)) { const k = l.toLowerCase().replace(/[^a-z]/g, ''); if (!(k in extras)) extras[k] = c; }
+    }
+    const keys = ['opening', 'closing', 'debit', 'credit'];
+    const ex = Object.values(extras).filter(e => e.page <= 2);
+    // choices: for each slot, (which candidate, which reading); extras: which reading
+    const choices = keys.map(k => slots[k].length ? slots[k].flatMap((c, ci) => c.vals.map((v, vi) => ({ v, c, cost: ci * 0.5 + vi * 0.1 + (c.page > 2 ? 0.5 : 0) }))) : [null]);
+    const exChoices = ex.map(e => e.vals.map((v, vi) => ({ v, c: e, cost: vi * 0.1 })));
+    let best = null, n = 0;
+    const rec = (idx, acc) => {
+      if (++n > 20000) return;
+      if (idx === choices.length + exChoices.length) {
+        const v = {}; keys.forEach((k, i) => { v[k] = acc[i] ? acc[i].v : null; });
+        const exSum = acc.slice(keys.length).reduce((a, b) => a + b.v, 0);
+        const debitMainLabel = acc[2] ? acc[2].c.l : '';
+        const debit = v.debit != null ? Math.round((v.debit + (/charge|fee/i.test(debitMainLabel) ? 0 : exSum)) * 100) / 100 : null;
+        let score = 0;
+        if (v.opening != null && v.closing != null && debit != null && v.credit != null && Math.abs(v.opening + debit - v.credit - v.closing) < 0.5) score += 4;
+        if (found && debit != null && Math.abs(debit - found.debit) < 0.5) score += 2;
+        if (found && v.credit != null && Math.abs(v.credit - found.credit) < 0.5) score += 2;
+        score -= acc.reduce((a, b) => a + (b ? b.cost : 0), 0);
+        if (!best || score > best.score) best = { score, v, debit, acc };
+        return;
+      }
+      const opts = idx < choices.length ? choices[idx] : exChoices[idx - choices.length];
+      for (const o of opts) rec(idx + 1, acc.concat([o]));
+    };
+    rec(0, []);
+    if (!best) return { debit: null, credit: null, opening: null, closing: null, dLabels: [], cLabel: null, repaired: false };
+    const pickD = best.acc[2], pickC = best.acc[3];
+    const usesEx = pickD && !/charge|fee/i.test(pickD.c.l);
+    return {
+      debit: best.debit, credit: best.v.credit, opening: best.v.opening, closing: best.v.closing,
+      dLabels: pickD ? [pickD.c.l].concat(usesEx ? ex.filter(e => e.vals[0] !== 0).map(e => e.l) : []) : [], cLabel: pickC ? pickC.c.l : null,
+      repaired: best.acc.some(a => a && a.v !== a.c.vals[0]),
+    };
   }
 
   /** Opening and closing balance as printed on the statement (for the balance equation check). */
-  function findBalances(allLines, isCard, openingFromRows) {
+  function findBalances(allLines, isCard, openingFromRows, found) {
     let opening = null, closing = null;
     const val = c => { const a = parseAmount(c.text); return a ? (a.suffix === 'dr' && !isCard ? -a.value : a.value) : null; };
     if (isCard) {
-      const cs = cardSummary(allLines); opening = cs.opening; closing = cs.closing;
+      const cs = cardSummary(allLines, found); opening = cs.opening; closing = cs.closing;
     } else {
       opening = openingFromRows;
       for (const L of allLines) if (/closing\s+bal/i.test(L.text)) { const a = L.cells.map(val).filter(x => x != null); if (a.length) closing = a[a.length - 1]; }
@@ -947,7 +1006,7 @@ else if (typeof exports === 'object')
 
       // A dated line: split date off the first cell.
       const cells = line.cells.slice();
-      const rest = first.text.slice(dm.len).trim();
+      const rest = first.text.slice(dm.len).replace(/^[\s\]\[|)}.,;:]+/, '').trim();
       if (rest) cells[0] = { text: rest, x: first.x + first.w * (dm.len / first.text.length), w: first.w * (1 - dm.len / first.text.length) };
       else cells.shift();
 
@@ -956,6 +1015,14 @@ else if (typeof exports === 'object')
       for (let i = 0; i < cells.length; i++) {
         let c = cells[i];
         let a = parseAmount(c.text);
+        if (!a && c.text === '+' && cells[i + 1] && parseAmount(cells[i + 1].text) && cells[i + 1].x - (c.x + c.w) < 25) {
+          a = parseAmount('+' + cells[i + 1].text); c = { ...cells[i + 1], x: c.x, w: cells[i + 1].x + cells[i + 1].w - c.x }; i++;
+        }
+        if (!a && isCard && /^\+?\s*\d{3,7}$/.test(c.text) && !(cells[i + 1] && RE_SUFFIX.test(cells[i + 1].text))) {
+          // a scan that lost the decimal point: "123400" = 1,234.00 (confirmed later against the statement's totals)
+          const raw = c.text.replace(/[^\d]/g, '');
+          a = { value: parseInt(raw, 10), suffix: /^\+/.test(c.text) ? 'cr' : null, negative: false, noDec: true, plus: /^\+/.test(c.text) };
+        }
         if (!a && /^\d[\d,]*$/.test(c.text) && cells[i + 1] && RE_SUFFIX.test(cells[i + 1].text) && cells[i + 1].x - (c.x + c.w) < 22) {
           // whole number followed by a separate "CR"/"DR"
           a = parseAmount(c.text + ' ' + cells[i + 1].text);
@@ -973,11 +1040,12 @@ else if (typeof exports === 'object')
           continue;
         }
         if (matchDate(c.text) && matchDate(c.text).len >= c.text.length - 1) continue; // value date column
+        if (/^[|\]\[]*\s*\d{1,2}:\d{2}(:\d{2})?\s*[|\]\[]*$/.test(c.text) || /^[|\]\[°®©]+$/.test(c.text)) continue;   // time column / table borders
         if (descParts.length && /^[A-Z0-9]{10,}$/i.test(c.text) && (c.text.match(/\d/g) || []).length >= 8) continue; // ref/cheque no. column
         if (descX == null) descX = c.x;
         descParts.push(c.text); descCells.push(c);
       }
-      let desc = descParts.join(' ').replace(/\s+/g, ' ').trim();
+      let desc = descParts.join(' ').replace(/\s+/g, ' ').replace(/^[·•|\]\s]*(\d{1,2}:\d{2}(:\d{2})?\s*(am|pm)?)?[\s·•|]*/i, '').trim();
       if (!amts.length) { cur = null; lastLine = line; continue; }
       if (RE_SKIP.test(desc)) {
         if (RE_OPENING.test(desc)) opening = amts[amts.length - 1].value;
@@ -991,7 +1059,7 @@ else if (typeof exports === 'object')
           const inCol = amts.filter(x => Math.abs(x.cell.x + x.cell.w - amtCol) < 30);
           if (!inCol.length) { cur = null; lastLine = line; continue; }   // only numbers outside the amount column (notes, limits)
           a = inCol[inCol.length - 1];
-          desc = descCells.filter(c => c.x < a.cell.x).map(c => c.text).join(' ').replace(/\s+/g, ' ').trim();
+          desc = descCells.filter(c => c.x < a.cell.x).map(c => c.text).join(' ').replace(/\s+/g, ' ').replace(/^[·•|\]\s]*(\d{1,2}:\d{2}(:\d{2})?\s*(am|pm)?)?[\s·•|]*/i, '').trim();
         }
         if (/\bbalance\b(?!\s+transfer)|outstanding|total\s+(amount\s+)?due|minimum\s+(amount\s+)?due/i.test(desc)) { cur = null; lastLine = line; continue; }
         amount = a.value;
@@ -1099,19 +1167,21 @@ else if (typeof exports === 'object')
           nd.forEach((t, k) => { t.amount = base[k]; });
         }
       }
-      for (const t of nd) t.mismatch = true;
-      if (nd.length) warnings.push(`${nd.length} amount(s) were printed without a decimal point in the scan; they're marked "check amount".`);
     }
+    { const nd = txns.filter(t => t.noDec); for (const t of nd) t.mismatch = true;
+      if (nd.length) warnings.push(`${nd.length} amount(s) were printed without a decimal point in the scan; they're marked "check amount".`); }
     const guessed = txns.filter(t => /guess/.test(t.how)).length;
     if (guessed) warnings.push(`${guessed} row(s): couldn't tell debit from credit for sure — please check the highlighted rows.`);
     if (!txns.length) warnings.push('No transactions found. This layout may not be supported yet — use "Copy masked layout" and share it so the parser can be improved.');
 
     let tot = findTotals(allLines);
+    const foundSums = { debit: txns.filter(t => t.dir === 'debit').reduce((a2, t) => a2 + t.amount, 0), credit: txns.filter(t => t.dir === 'credit').reduce((a2, t) => a2 + t.amount, 0) };
     if (isCard) {
-      const cs = cardSummary(allLines);
+      const cs = cardSummary(allLines, foundSums);
+      if (cs.repaired) warnings.push('Some summary figures had the ₹ sign misread as a digit by the scan; the app worked out the right reading from how the figures add up.');
       if (cs.debit != null || cs.credit != null) tot = { debit: cs.debit, credit: cs.credit, source: [cs.dLabels.length && cs.dLabels.map(x => `"${x.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`).join(' + '), cs.cLabel && `"${cs.cLabel.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`].filter(Boolean).join(' and ') };
     }
-    const bals = findBalances(allLines, isCard, opening);
+    const bals = findBalances(allLines, isCard, opening, foundSums);
     return {
       totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
       txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', dateGuess: !!t.dateGuess, how: t.how })),
@@ -1127,7 +1197,7 @@ else if (typeof exports === 'object')
     ).join('  ')).join('\n');
   }
 
-  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals, findBalances };
+  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals, findBalances, cardSummary, labelValuePairs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatementParser = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1201,7 +1271,7 @@ else if (typeof exports === 'object')
   const BUILTIN = [
     // transfers first in meaning; precedence is by pattern length anyway
     ['payment received', 'ccpay', 'credit'], ['thank you for your payment', 'ccpay', 'credit'], ['payment - thank you', 'ccpay', 'credit'], ['payment thank you', 'ccpay', 'credit'], ['payment-thank you', 'ccpay', 'credit'], ['thank you', 'ccpay', 'credit'],
-    ['cred club', 'ccpay', 'debit'], ['credit card bill', 'ccpay', 'debit'], ['cc payment', 'ccpay'], ['card payment', 'ccpay', 'debit'],
+    ['cred club', 'ccpay', 'debit'], ['credit card bill', 'ccpay', 'debit'], ['cc payment', 'ccpay'], ['card payment', 'ccpay', 'debit'], ['card payment', 'ccpay', 'credit'], ['repayment', 'ccpay', 'credit'], ['bill payment', 'ccpay', 'credit'],
     ['billdesk-credit card', 'ccpay', 'debit'], ['autopay si', 'ccpay'],
     ['credit card', 'ccpay', 'debit'], ['creditcard', 'ccpay', 'debit'], ['card bill', 'ccpay', 'debit'], ['cc bill', 'ccpay', 'debit'], ['card dues', 'ccpay', 'debit'],
     ['sbi card', 'ccpay', 'debit'], ['sbicard', 'ccpay', 'debit'], ['hdfc card', 'ccpay', 'debit'], ['icici card', 'ccpay', 'debit'], ['axis card', 'ccpay', 'debit'],
@@ -1230,7 +1300,7 @@ else if (typeof exports === 'object')
     // food
     ['swiggy', 'food'], ['zomato', 'food'], ['dominos', 'food'], ["domino's", 'food'], ['mcdonald', 'food'], ['starbucks', 'food'], ['kfc', 'food'],
     ['pizza hut', 'food'], ['burger king', 'food'], ['eatsure', 'food'], ['haldiram', 'food'], ['chaayos', 'food'], ['third wave', 'food'],
-    ['tea', 'food', 'debit'], ['chai', 'food', 'debit'], ['coffee', 'food', 'debit'], ['juice', 'food', 'debit'], ['restaurant', 'food'], ['cafe', 'food'], ['bakery', 'food'], ['tea stall', 'food'], ['dhaba', 'food'], ['sweets', 'food'],
+    ['tea', 'food', 'debit'], ['chai', 'food', 'debit'], ['coffee', 'food', 'debit'], ['juice', 'food', 'debit'], ['compass india', 'food'], ['food services', 'food'], ['sodexo', 'food'], ['canteen', 'food'], ['restaurant', 'food'], ['cafe', 'food'], ['bakery', 'food'], ['tea stall', 'food'], ['dhaba', 'food'], ['sweets', 'food'],
     // groceries
     ['instamart', 'groceries'], ['bigbasket', 'groceries'], ['blinkit', 'groceries'], ['zepto', 'groceries'], ['dmart', 'groceries'], ['avenue supermarts', 'groceries'],
     ['jiomart', 'groceries'], ['more retail', 'groceries'], ['nature s basket', 'groceries'], ['spencer', 'groceries'], ['ratnadeep', 'groceries'],
@@ -2532,7 +2602,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-0048';
+window.APP_VERSION = '2026.11.30-0123';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
