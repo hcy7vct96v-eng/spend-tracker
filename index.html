@@ -50,7 +50,9 @@ select, input { background:var(--surface); border:1px solid var(--line); border-
 input[type=checkbox] { min-height:0; width:18px; height:18px; vertical-align:middle; }
 .card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
 .muted { color:var(--text2); } .small { font-size:13px; } .nowrap { white-space:nowrap; } .num { text-align:right; font-variant-numeric:tabular-nums; }
-.pos { color:var(--pos); } .okline { color:var(--pos); font-weight:600; } .err { color:var(--err); } .hidden { display:none !important; }
+.pos { color:var(--pos); } .okline { color:var(--pos); font-weight:600; }
+.mnote { color:var(--accent); font-size:13px; font-weight:550; margin-top:2px; } .mnote.inline { display:inline; font-size:14px; margin-left:6px; }
+.notebox input { flex:1 1 260px; } .oneby .oneNote { display:block; width:100%; margin-top:4px; font-size:13px; min-height:32px; } .err { color:var(--err); } .hidden { display:none !important; }
 .notice { background:var(--warnbg); border:1px solid var(--warnline); border-radius:10px; padding:10px 14px; margin-bottom:14px; cursor:pointer; }
 .warnbox { background:var(--warnbg); border-left:3px solid var(--warnline); padding:8px 12px; border-radius:6px; margin:8px 0; font-size:14px; }
 .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-bottom:14px; }
@@ -167,12 +169,13 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
   .oneby tr { display:grid; grid-template-columns:1fr auto; gap:4px 8px; padding:10px 0; border-bottom:1px solid var(--line); } .oneby td { border:0; padding:0; }
   .oneby td.desc { grid-column:1 / -1; grid-row:1; font-weight:550; } .oneby td:last-child { grid-column:1 / -1; } .oneby select { max-width:none; width:100%; }
   .pbtns { width:100%; display:flex; gap:8px; } .pbtns button { flex:1; }
+  .notebox { flex-wrap:nowrap; } .notebox input { flex:1 1 auto; min-width:0; } .notebox button { flex:0 0 auto; }
   .imp { flex-wrap:wrap; } .impBtns { width:100%; } .impBtns button { flex:1; }
 }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.29-2307';</script>
+<script>window.APP_VERSION = '2026.11.29-2345';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -764,7 +767,8 @@ else if (typeof exports === 'object')
       // 1) "Transaction Totals  1,234.00  5,678.00" inside the transaction table, under the Deposits / Withdrawals columns.
       //    Only exact labels: "Total Deposits and Investments" / "Total Borrowings" etc. are balances, not period totals.
       const label0 = L.cells[0].text.trim();
-      if (amtCells.length && header && /^(transaction\s+totals?|totals?|grand\s+total|total\s+(debits?|credits?|withdrawals?|deposits?|debits?\s*\/\s*credits?))\s*[:.]?$/i.test(label0)) {
+      const lab = label0.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim().replace(/[01|]/g, m => m === '0' ? 'o' : 'l');
+      if (amtCells.length && header && /^(transact\w*\s+t[o]t\w{0,3}|tot[a-z]{1,3}|grand\s+tot\w*|tot\w{1,3}\s+(debits?|credits?|withdrawals?|deposits?))$/.test(lab)) {
         for (const c of amtCells) {
           const col = nearestCol(c, header), hc = header[col], v = parseAmount(c.text).value;
           if (!hc || Math.min(Math.abs(c.x + c.w / 2 - hc.center), Math.abs(c.x + c.w - hc.right)) > 45) continue;
@@ -791,12 +795,36 @@ else if (typeof exports === 'object')
         else if (RE_TOT_DR.test(label) && st.debit == null) { st.debit = val; st.dSource = label; }
       }
     }
-    const pick = tt.debit != null || tt.credit != null ? tt : st;
+    let pick = tt.debit != null || tt.credit != null ? tt : st;
+    if (pick.debit != null && pick.debit === pick.credit) pick = { debit: null, credit: null };   // same figure on both sides: not trustworthy
     if (pick.debit == null && pick.credit == null) return null;
-    if (pick.debit != null && pick.debit === pick.credit) return null;   // same figure on both sides: not trustworthy
     const clean = t => String(t || '').replace(/\s+/g, ' ').replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '').trim();
     const source = pick === tt ? clean(tt.source) : [st.dSource && `"${clean(st.dSource)}"`, st.cSource && `"${clean(st.cSource)}"`].filter(Boolean).join(' and ');
     return { debit: pick.debit, credit: pick.credit, source: pick === tt ? `"${source}"` : source };
+  }
+
+  /** Opening and closing balance as printed on the statement (for the balance equation check). */
+  function findBalances(allLines, isCard, openingFromRows) {
+    let opening = null, closing = null;
+    const val = c => { const a = parseAmount(c.text); return a ? (a.suffix === 'dr' && !isCard ? -a.value : a.value) : null; };
+    if (isCard) {
+      // summary table: "Opening balance | Purchase & other charges | Payment & other credits | Net outstanding balance"
+      for (let i = 0; i < allLines.length - 1; i++) {
+        const L = allLines[i], N = allLines[i + 1];
+        if (L.cells.some(c => parseAmount(c.text)) || N.page !== L.page || L.y - N.y > 22) continue;
+        for (const v of N.cells) {
+          const x = val(v); if (x == null) continue;
+          let lab = null, bd = 1e9; for (const c of L.cells) { const d = Math.abs(c.x + c.w / 2 - (v.x + v.w / 2)); if (d < bd) { bd = d; lab = c; } }
+          if (!lab || bd > 70) continue;
+          if (/opening|previous\s+bal/i.test(lab.text) && opening == null) opening = x;
+          else if (/net\s+outstanding|closing|new\s+balance|total\s+(amount\s+)?due|total\s+outstanding/i.test(lab.text) && closing == null) closing = x;
+        }
+      }
+    } else {
+      opening = openingFromRows;
+      for (const L of allLines) if (/closing\s+bal/i.test(L.text)) { const a = L.cells.map(val).filter(x => x != null); if (a.length) closing = a[a.length - 1]; }
+    }
+    return opening != null && closing != null ? { opening, closing } : null;
   }
 
   /**
@@ -1039,8 +1067,9 @@ else if (typeof exports === 'object')
     if (guessed) warnings.push(`${guessed} row(s): couldn't tell debit from credit for sure — please check the highlighted rows.`);
     if (!txns.length) warnings.push('No transactions found. This layout may not be supported yet — use "Copy masked layout" and share it so the parser can be improved.');
 
+    const tot = findTotals(allLines), bals = findBalances(allLines, isCard, opening);
     return {
-      totals: findTotals(allLines),
+      totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
       txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', dateGuess: !!t.dateGuess, how: t.how })),
       warnings, opening, lines: allLines
     };
@@ -1054,7 +1083,7 @@ else if (typeof exports === 'object')
     ).join('  ')).join('\n');
   }
 
-  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals };
+  const api = { parseStatement, maskedLayout, matchDate, matchDateLoose, parseAmount, buildLines, repairDate, findTotals, findBalances };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StatementParser = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1298,7 +1327,7 @@ else if (typeof exports === 'object')
   // ---------- state ----------
   let S = load();
   function blank() {
-    return { version: 2, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
+    return { version: 2, mnotes: {}, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
   }
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw); return migrate(Object.assign(blank(), s)); } } catch (e) { console.warn(e); }
@@ -1317,6 +1346,7 @@ else if (typeof exports === 'object')
       }
     }
     for (const c of st.categories) { if (!c.taxOut) c.taxOut = c.type === 'income' ? 'other_inc' : c.type === 'investment' ? 'inv_buy' : c.type === 'transfer' ? 'ignore' : 'personal'; if (!c.taxIn) c.taxIn = c.type === 'expense' ? 'not_income' : c.type === 'investment' ? 'inv_redeem' : c.taxOut; }
+    if (!st.mnotes || typeof st.mnotes !== 'object') st.mnotes = {};
     if (!Array.isArray(st.taxGroups) || !st.taxGroups.length) st.taxGroups = TAX_GROUPS.map(g => ({ ...g }));
     else for (const g of TAX_GROUPS) if (!st.taxGroups.find(x => x.id === g.id)) st.taxGroups.push({ ...g });
     if ((st.version || 1) < 2) { st.version = 2; st._reapply = true; }
@@ -1336,6 +1366,17 @@ else if (typeof exports === 'object')
   const acct = id => S.accounts.find(a => a.id === id);
   const typeOf = t => { const c = t.categoryId && cat(t.categoryId); return c ? c.type : null; };
   const tgroup = id => S.taxGroups.find(g => g.id === id);
+  /** Merchant notes (e.g. the brand name behind a company name), keyed by merchant text. */
+  function merchantNote(t) {
+    const N = S.mnotes || {};
+    const k = t.mkey || merchantKey(t.desc);
+    if (N[k]) return N[k];
+    const d = t.desc.toUpperCase();
+    let best = null;
+    for (const key in N) if (N[key] && key.length >= 3 && d.includes(key) && (!best || key.length > best.length)) best = key;
+    return best ? N[best] : '';
+  }
+  const noteHtml = (t, cls) => { const n = merchantNote(t); return (n ? `<div class="mnote ${cls || ''}">📝 ${h(n)}</div>` : '') + (t.note ? `<div class="muted small">✎ ${h(t.note)}</div>` : ''); };
   /** Which CA group a transaction belongs to: per-transaction override, else from its category. */
   function taxGroupOf(t) {
     if (t.taxGroup && tgroup(t.taxGroup)) return t.taxGroup;
@@ -1493,7 +1534,7 @@ else if (typeof exports === 'object')
       </div>
       <div class="grid2">
         <section class="card"><h3>Top merchants</h3>
-          ${topM.length ? `<table class="mini">${topM.map(([k, v]) => `<tr><td>${h(k)}</td><td class="num">${money(v)}</td></tr>`).join('')}</table>` : '<p class="muted">Nothing yet.</p>'}
+          ${topM.length ? `<table class="mini">${topM.map(([k, v]) => { const n = (S.mnotes || {})[k]; return `<tr><td>${n ? `<b>${h(n)}</b> <span class="muted small">${h(k)}</span>` : h(k)}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</table>` : '<p class="muted">Nothing yet.</p>'}
         </section>
         <section class="card"><h3>Investments this period</h3>
           ${inv.length ? `<table class="mini">${inv.map(([id, v]) => `<tr><td>${h(cat(id).name)}</td><td class="num">${money(v)}</td></tr>`).join('')}</table>` : '<p class="muted">No investment transactions in this period.</p>'}
@@ -1551,7 +1592,7 @@ else if (typeof exports === 'object')
     const p = curPeriod(), q = F.q.trim().toUpperCase();
     return S.txns.filter(t => inPeriod(t, p) && (!F.acct || t.accountId === F.acct) &&
       (!F.cat || (F.cat === '_none' ? !t.categoryId : F.cat.startsWith('_type:') ? typeOf(t) === F.cat.slice(6) : t.categoryId === F.cat)) &&
-      (!q || t.desc.toUpperCase().includes(q) || (t.note || '').toUpperCase().includes(q)))
+      (!q || t.desc.toUpperCase().includes(q) || (t.note || '').toUpperCase().includes(q) || merchantNote(t).toUpperCase().includes(q)))
       .sort((a, b) => b.date.localeCompare(a.date) || (a.seq || 0) - (b.seq || 0));
   }
   function renderTxns() {
@@ -1563,7 +1604,7 @@ else if (typeof exports === 'object')
         <select id="fCat"><option value="">All categories</option><option value="_none" ${F.cat === '_none' ? 'selected' : ''}>Uncategorised</option>
           ${['expense', 'income', 'investment', 'transfer'].map(ty => `<option value="_type:${ty}" ${F.cat === '_type:' + ty ? 'selected' : ''}>All ${ty === 'expense' ? 'spending' : ty === 'investment' ? 'investments' : ty === 'transfer' ? 'transfers' : 'income'}</option>`).join('')}
           ${S.categories.map(c => `<option value="${c.id}" ${F.cat === c.id ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select>
-        <input id="fQ" type="search" placeholder="Search description…" value="${h(F.q)}">
+        <input id="fQ" type="search" placeholder="Search description or note…" value="${h(F.q)}">
         <button id="addTxBtn">+ Add manually</button>
       </div>
       <div id="addTx" class="card hidden">
@@ -1589,7 +1630,7 @@ else if (typeof exports === 'object')
     const a = acct(t.accountId);
     return `<tr data-id="${t.id}" class="${!t.categoryId ? 'unc' : ''} ${t.unsure ? 'unsure' : ''}">
       <td class="nowrap">${fmtDate(t.date)}</td><td class="nowrap muted">${h(a ? a.name : '?')}</td>
-      <td class="desc"><span title="${h(t.desc)}">${h(t.desc)}</span>${t.note ? `<div class="muted small">${h(t.note)}</div>` : ''}
+      <td class="desc"><span title="${h(t.desc)}">${h(t.desc)}</span>${noteHtml(t)}
         ${t.linkId ? `<span class="tag link" title="Matched with the other side of this transfer">↔ linked</span>` : ''}${t.unsure ? `<span class="tag warn" title="The parser wasn't sure if this was money in or out">check in/out</span>` : ''}</td>
       <td><select class="catSel">${catOptions(t.categoryId, true)}</select></td>
       <td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}"><button class="dirBtn" title="Switch money in / money out">${t.dir === 'credit' ? '+' : '−'}</button>${money(t.amount, true)}</td>
@@ -1644,11 +1685,12 @@ else if (typeof exports === 'object')
         const dirs = new Set(ts.map(t => t.dir)); const dir = dirs.size === 1 ? [...dirs][0] : 'any';
         const tot = ts.reduce((s, t) => s + (t.dir === 'debit' ? t.amount : -t.amount), 0);
         return `<section class="card group" data-key="${h(k)}">
-          <div class="ghead"><div><h3>${h(k)}</h3><span class="muted small">${ts.length} transaction${ts.length > 1 ? 's' : ''} · ${tot >= 0 ? 'out' : 'in'} ${money(Math.abs(tot), true)}</span></div></div>
+          <div class="ghead"><div><h3>${h(k)}${(S.mnotes || {})[k] ? ` <span class="mnote inline">📝 ${h(S.mnotes[k])}</span>` : ''}</h3><span class="muted small">${ts.length} transaction${ts.length > 1 ? 's' : ''} · ${tot >= 0 ? 'out' : 'in'} ${money(Math.abs(tot), true)}</span></div></div>
+          <div class="formrow notebox"><input class="gNote" placeholder="Note, e.g. the brand name you know this as" value="${h((S.mnotes || {})[k] || '')}" title="Saved for this merchant. Shows on all its transactions, now and in future imports."><button class="gNoteSave">Save note</button></div>
           ${reviewOpen.has(k) ? `<p class="muted small">Give each one its own category. They disappear from here as you sort them.</p>
             <table class="mini oneby">${ts.map(t => `<tr data-id="${t.id}"><td class="nowrap muted">${fmtDate(t.date)}<div class="small">${h(acct(t.accountId).name)}</div></td>
-              <td class="desc">${h(t.desc)}</td><td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
-              <td><select class="oneCat"><option value="">Choose…</option>${catOptions('', false)}</select></td></tr>`).join('')}</table>
+              <td class="desc">${h(t.desc)}${t.note ? `<div class="muted small">✎ ${h(t.note)}</div>` : ''}</td><td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
+              <td><select class="oneCat"><option value="">Choose…</option>${catOptions('', false)}</select><input class="oneNote" placeholder="Note for this one (optional)" value="${h(t.note || '')}"></td></tr>`).join('')}</table>
             <button class="link oneToggle">← back to sorting them together</button>`
           : `<ul class="samples">${ts.slice(0, 4).map(t => `<li><span class="muted">${fmtDate(t.date)} · ${h(acct(t.accountId).name)}</span> ${h(t.desc)} <b class="${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</b></li>`).join('')}${ts.length > 4 ? `<li class="muted">…and ${ts.length - 4} more</li>` : ''}</ul>
           ${ts.length > 1 ? `<button class="link oneToggle">These aren't all the same — sort them one by one</button>` : ''}
@@ -1708,7 +1750,7 @@ else if (typeof exports === 'object')
       ${p.warnings.map(w => `<div class="warnbox">${h(w)}</div>`).join('')}
       <div class="tablewrap short"><table class="tx"><thead><tr><th><input type="checkbox" class="allChk" checked></th><th>Date</th><th>Description</th><th>Category guess</th><th class="num">Amount</th></tr></thead><tbody>
       ${p.rows.map((r, j) => `<tr data-r="${j}" class="${r.unsure || r.mismatch || r.dateGuess ? 'unsure' : ''} ${r.dup ? 'dup' : ''}"><td><input type="checkbox" class="rowChk" ${r.include ? 'checked' : ''}></td>
-        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
+        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${noteHtml(r)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
         <td class="muted">${r.categoryId ? h(cat(r.categoryId).name) : '<i>needs review</i>'}</td>
         <td class="num nowrap ${r.dir === 'credit' ? 'pos' : ''}"><button class="pDir">${r.dir === 'credit' ? '+' : '−'}</button>${money(r.amount, true)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -1825,33 +1867,46 @@ else if (typeof exports === 'object')
     return pages;
   }
 
-  /** Past import vs. the statement's printed totals, using the transactions as they are now. */
+  /** Past import vs. the statement's own figures, using the transactions as they are now. */
   function importCheck(im) {
     if (!im.checked) return '<span class="muted">Not checked yet (imported before the totals check existed). Tap Re-check and pick the same PDF.</span>';
-    if (!im.totals) return '<span class="muted">The statement has no totals the app could read.</span>';
+    if (!im.totals) return '<span class="err">No safety check: the app couldn\'t find totals or balances on this statement.</span>';
     const ts = S.txns.filter(t => t.importId === im.id);
     const out = ts.filter(t => t.dir === 'debit').reduce((s2, t) => s2 + t.amount, 0) + (im.skippedOut || 0);
     const inn = ts.filter(t => t.dir === 'credit').reduce((s2, t) => s2 + t.amount, 0) + (im.skippedIn || 0);
-    const bad = [];
-    if (im.totals.debit != null && Math.abs(out - im.totals.debit) >= 0.5) bad.push(`money out ${money(out, true)} vs statement ${money(im.totals.debit, true)}`);
-    if (im.totals.credit != null && Math.abs(inn - im.totals.credit) >= 0.5) bad.push(`money in ${money(inn, true)} vs statement ${money(im.totals.credit, true)}`);
-    const src = im.totals.source ? `<br><span class="muted">Statement totals taken from its ${h(im.totals.source)} ${/ and /.test(im.totals.source) ? 'lines' : 'line'}.</span>` : '';
-    return (bad.length ? `<span class="err">⚠ Doesn't match: ${h(bad.join('; '))}${im.unticked ? ` (you unticked ${im.unticked} row${im.unticked > 1 ? 's' : ''} at import)` : ''}</span>`
-      : '<span class="pos">✓ Matches the statement\'s totals</span>') + src;
+    const r = checkRows(im.totals, out, inn);
+    const what = `<br><span class="muted">Checked: ${h(r.checks.join('; '))}.</span>`;
+    return (r.bad.length ? `<span class="err">⚠ Doesn't add up: ${h(r.bad.join('; '))}${im.unticked ? ` (you unticked ${im.unticked} row${im.unticked > 1 ? 's' : ''} at import)` : ''}</span>`
+      : '<span class="pos">✓ Adds up with the statement</span>') + what;
   }
 
-  /** Compare what was read with the totals printed on the statement. */
+  /** Both safety checks for a set of rows: printed totals, and opening + in - out = closing. */
+  function checkRows(T, out, inn) {
+    const res = { checks: [], bad: [] };
+    if (!T) return res;
+    if (T.debit != null || T.credit != null) {
+      const parts = [];
+      if (T.debit != null) { const d = Math.round((out - T.debit) * 100) / 100; parts.push(`money out ${money(T.debit, true)}`); if (Math.abs(d) >= 0.5) res.bad.push(`money out: found ${money(out, true)}, statement says ${money(T.debit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
+      if (T.credit != null) { const d = Math.round((inn - T.credit) * 100) / 100; parts.push(`money in ${money(T.credit, true)}`); if (Math.abs(d) >= 0.5) res.bad.push(`money in: found ${money(inn, true)}, statement says ${money(T.credit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
+      res.checks.push(`totals ${T.source ? 'from the ' + T.source + ' line' : ''} (${parts.join(' · ')})`);
+    }
+    if (T.opening != null && T.closing != null) {
+      const expect = T.card ? T.opening + out - inn : T.opening + inn - out;
+      const d = Math.round((expect - T.closing) * 100) / 100;
+      const eq = T.card ? `opening ${money(T.opening, true)} + spends − payments/credits` : `opening ${money(T.opening, true)} + money in − money out`;
+      if (Math.abs(d) >= 0.5) res.bad.push(`balances: ${eq} = ${money(expect, true)}, but the statement's ${T.card ? 'outstanding' : 'closing balance'} is ${money(T.closing, true)} (off by ${money(Math.abs(d), true)})`);
+      res.checks.push(`balances (${eq} = ${T.card ? 'outstanding' : 'closing'} ${money(T.closing, true)})`);
+    }
+    return res;
+  }
+  /** Compare what was read with the statement's own figures. */
   function totalsCheck(p) {
-    const all = p.rows;
-    const out = all.filter(r => r.dir === 'debit').reduce((s2, r) => s2 + r.amount, 0), inn = all.filter(r => r.dir === 'credit').reduce((s2, r) => s2 + r.amount, 0);
-    const T = p.totals;
-    if (!T) return `<p class="muted small">This statement doesn't print totals the app could find, so compare money in / out with your statement's summary yourself. Untick anything that isn't a real transaction.</p>`;
-    const parts = [], bad = [];
-    if (T.debit != null) { const d = Math.round((out - T.debit) * 100) / 100; parts.push(`money out ${money(T.debit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money out: the app found ${money(out, true)}, statement says ${money(T.debit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
-    if (T.credit != null) { const d = Math.round((inn - T.credit) * 100) / 100; parts.push(`money in ${money(T.credit, true)}`); if (Math.abs(d) >= 0.5) bad.push(`money in: the app found ${money(inn, true)}, statement says ${money(T.credit, true)} (${d < 0 ? money(-d, true) + ' missing' : money(d, true) + ' too much'})`); }
-    return (bad.length
-      ? `<div class="warnbox"><b>⚠ Doesn't match the statement's totals.</b><br>${bad.map(h).join('<br>')}<br><span class="small">A row may be missing or have the wrong amount, or money in/out the wrong way round. Fix it with the +/− buttons or untick extra rows, and this check updates. Rows marked "check …" are the likely culprits.</span></div>`
-      : `<p class="okline">✓ Matches the statement's totals (${parts.join(' · ')}).</p>`) + (T.source ? `<p class="muted small" style="margin-top:-6px">Totals read from the statement's ${h(T.source)} ${/ and /.test(T.source) ? 'lines' : 'line'}.</p>` : '');
+    const out = p.rows.filter(r => r.dir === 'debit').reduce((s2, r) => s2 + r.amount, 0), inn = p.rows.filter(r => r.dir === 'credit').reduce((s2, r) => s2 + r.amount, 0);
+    const r = checkRows(p.totals, out, inn);
+    if (!r.checks.length) return `<div class="warnbox"><b>No safety check possible:</b> the app couldn't find totals or opening/closing balances on this statement. Compare money in / out with the statement yourself, and please send the masked layout so the check can learn this format.</div>`;
+    return r.bad.length
+      ? `<div class="warnbox"><b>⚠ Doesn't add up with the statement.</b><br>${r.bad.map(h).join('<br>')}<br><span class="small">A row may be missing or have the wrong amount, or money in/out the wrong way round. Fix it with the +/− buttons or untick extra rows, and this check updates. Rows marked "check …" are the likely culprits.</span></div>`
+      : `<p class="okline">✓ Adds up with the statement.</p><p class="muted small" style="margin-top:-6px">Checked: ${h(r.checks.join('; '))}.</p>`;
   }
 
   async function readPdf(file) {
@@ -2021,7 +2076,7 @@ else if (typeof exports === 'object')
       for (const t of list.slice().sort((a, b) => a.date.localeCompare(b.date))) {
         const g = tgroup(taxGroupOf(t));
         if (g ? (g.head === 'Ignore' || (g.head === 'Personal' && !S.settings.caIncludePersonal)) : !S.settings.caIncludePersonal) continue;
-        rows.push([t.date, (acct(t.accountId) || {}).name, t.desc, (cat(t.categoryId) || {}).name || '', g ? g.head : '', g ? g.name : '(not categorised)', t.dir === 'debit' ? t.amount.toFixed(2) : '', t.dir === 'credit' ? t.amount.toFixed(2) : '', t.note || '']);
+        rows.push([t.date, (acct(t.accountId) || {}).name, t.desc, merchantNote(t), (cat(t.categoryId) || {}).name || '', g ? g.head : '', g ? g.name : '(not categorised)', t.dir === 'debit' ? t.amount.toFixed(2) : '', t.dir === 'credit' ? t.amount.toFixed(2) : '', t.note || '']);
       }
       download(`CA-transactions-${fy}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
     }
@@ -2180,13 +2235,29 @@ else if (typeof exports === 'object')
     if (t && el.classList.contains('okBtn')) { t.unsure = false; save(); return render(); }
     if (t && el.classList.contains('delBtn')) { if (!confirm('Delete this transaction?')) return; if (t.linkId) unlink(t); S.txns.splice(S.txns.indexOf(t), 1); save(); return render(); }
     if (t && el.classList.contains('unlinkBtn')) { unlink(t); save(); return render(); }
-    if (t && el.classList.contains('noteBtn')) { const n = prompt('Note for this transaction:', t.note || ''); if (n != null) { t.note = n.trim(); save(); render(); } return; }
+    if (t && el.classList.contains('noteBtn')) {
+      const k = t.mkey || merchantKey(t.desc);
+      modal(`<h3>Notes</h3><p class="muted small">${h(t.desc)}</p>
+        <label class="small">For every <b>${h(k)}</b> transaction (e.g. the brand name)</label><input id="dlgM" style="width:100%;margin:4px 0 12px" value="${h((S.mnotes || {})[k] || '')}">
+        <label class="small">For this transaction only</label><input id="dlgT" style="width:100%;margin-top:4px" value="${h(t.note || '')}">`,
+        [['Cancel'], ['Save', () => {
+          const m = $('#dlgM').value.trim(); S.mnotes = S.mnotes || {}; if (m) S.mnotes[k] = m; else delete S.mnotes[k];
+          t.note = $('#dlgT').value.trim(); save(); render(); toast('Notes saved.');
+        }, true]]);
+      return;
+    }
 
     // review
     const pr = el.closest('.pair');
     if (pr && el.classList.contains('linkBtn')) { linkPair(txById(pr.dataset.d), txById(pr.dataset.c)); save(); render(); return toast('Linked as a transfer.'); }
     if (pr && el.classList.contains('notPairBtn')) { pr.remove(); return; }
     const grp = el.closest('.group');
+    if (grp && el.classList.contains('gNoteSave')) {
+      const k = grp.dataset.key, v = $('.gNote', grp).value.trim();
+      S.mnotes = S.mnotes || {};
+      if (v) S.mnotes[k] = v; else delete S.mnotes[k];
+      save(); render(); return toast(v ? `Note saved for ${k}. It shows on all its transactions.` : `Note removed.`);
+    }
     if (grp && el.classList.contains('oneToggle')) { const k = grp.dataset.key; reviewOpen.has(k) ? reviewOpen.delete(k) : reviewOpen.add(k); return render(); }
     if (grp && el.classList.contains('gApply')) {
       const c = $('.gCat', grp).value; if (!c) return toast('Pick a category first.', { error: true });
@@ -2303,8 +2374,8 @@ else if (typeof exports === 'object')
     if (el.id === 'exportJson') return download(`money-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(S, null, 1), 'application/json');
     if (el.id === 'exportCsv') {
       const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-      const lines = [['Date', 'Account', 'Description', 'Category', 'Type', 'CA group', 'Money out', 'Money in', 'Note'].join(',')].concat(
-        S.txns.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, (acct(t.accountId) || {}).name, t.desc, (cat(t.categoryId) || {}).name || '', typeOf(t) || '', (tgroup(taxGroupOf(t)) || {}).name || '', t.dir === 'debit' ? t.amount : '', t.dir === 'credit' ? t.amount : '', t.note || ''].map(q).join(',')));
+      const lines = [['Date', 'Account', 'Description', 'Merchant note', 'Category', 'Type', 'CA group', 'Money out', 'Money in', 'Note'].join(',')].concat(
+        S.txns.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, (acct(t.accountId) || {}).name, t.desc, merchantNote(t), (cat(t.categoryId) || {}).name || '', typeOf(t) || '', (tgroup(taxGroupOf(t)) || {}).name || '', t.dir === 'debit' ? t.amount : '', t.dir === 'credit' ? t.amount : '', t.note || ''].map(q).join(',')));
       return download('transactions.csv', lines.join('\n'), 'text/csv');
     }
     if (el.id === 'wipe') { if (confirm('Erase ALL accounts, transactions and rules from this browser? This cannot be undone. (Export a backup first if unsure.)')) { S = blank(); pending = []; save(); render(); } return; }
@@ -2327,13 +2398,14 @@ else if (typeof exports === 'object')
         if (f.name !== im.file) im.recheckedWith = f.name;
         save(); render();
         const res = importCheck(im).split('<br>')[0].replace(/<[^>]+>/g, '');
-        toast(r.totals ? `Re-checked: ${res}` : 'Re-checked: this statement has no totals the app could read.', { error: /⚠/.test(res) });
+        toast(r.totals ? `Re-checked: ${res}` : 'Re-checked: no totals or balances found on this statement.', { error: !r.totals || /⚠/.test(res) });
       }).catch(e => toast(`Couldn't read ${f.name}: ${e.message || e}`, { error: true }));
       return;
     }
     if (el.id === 'impAcct') { importAcct = el.value; return render(); }
     if (el.id === 'rfMonth') { RF.month = el.value; return render(); }
     if (el.id === 'rfAcct') { RF.acct = el.value; return render(); }
+    if (el.classList.contains('oneNote')) { const t = txById(el.closest('tr[data-id]').dataset.id); t.note = el.value.trim(); save(); return toast('Note saved.'); }
     if (el.classList.contains('oneCat') && el.value) {
       const t = txById(el.closest('tr[data-id]').dataset.id);
       t.categoryId = el.value; t.catBy = 'user'; t.ruleId = null;
@@ -2374,6 +2446,9 @@ else if (typeof exports === 'object')
       }).catch(() => toast("That file isn't a Money Tracker backup.", { error: true }));
     }
   });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('gNote')) { e.preventDefault(); const b = e.target.parentElement.querySelector('.gNoteSave'); if (b) b.click(); }
+  });
   let qTimer;
   document.addEventListener('input', e => {
     if (e.target.id === 'fQ') { clearTimeout(qTimer); const pos = e.target.selectionStart; qTimer = setTimeout(() => { F.q = e.target.value; render(); const q = $('#fQ'); q.focus(); q.setSelectionRange(pos, pos); }, 250); }
@@ -2398,7 +2473,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.29-2307';
+window.APP_VERSION = '2026.11.29-2345';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
