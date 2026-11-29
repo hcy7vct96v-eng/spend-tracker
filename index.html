@@ -118,7 +118,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 .cats select { max-width:200px; font-size:13px; }
 .cats .cathead td { padding-top:14px; border-bottom:2px solid var(--line); }
 .cats .ord button { padding:2px 6px; font-size:15px; } .cats .ord button:disabled { opacity:.2; }
-.imp button { flex-shrink:0; white-space:nowrap; }
+.imp button { flex-shrink:0; white-space:nowrap; } .impBtns { display:flex; gap:6px; flex-shrink:0; }
 /* ---------- phone ---------- */
 @media (max-width: 760px) {
   body { font-size:15px; }
@@ -167,11 +167,12 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
   .oneby tr { display:grid; grid-template-columns:1fr auto; gap:4px 8px; padding:10px 0; border-bottom:1px solid var(--line); } .oneby td { border:0; padding:0; }
   .oneby td.desc { grid-column:1 / -1; grid-row:1; font-weight:550; } .oneby td:last-child { grid-column:1 / -1; } .oneby select { max-width:none; width:100%; }
   .pbtns { width:100%; display:flex; gap:8px; } .pbtns button { flex:1; }
+  .imp { flex-wrap:wrap; } .impBtns { width:100%; } .impBtns button { flex:1; }
 }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.29-2219';</script>
+<script>window.APP_VERSION = '2026.11.29-2248';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -749,34 +750,53 @@ else if (typeof exports === 'object')
   const RE_TOT_DR = /purchase|charge|debit|spend|withdraw|paid\s*out|fee/i;
   /** Read the statement's own totals (money out / money in), if it prints them. */
   function findTotals(allLines) {
-    let debit = null, credit = null, header = null;
+    const tt = { debit: null, credit: null };   // from a "Transaction Totals" line (preferred)
+    const st = { debit: null, credit: null };   // from a summary table
+    const balances = new Set();                  // figures that are balances - never totals
+    let header = null;
+    for (const L of allLines) {
+      if (/balance|outstanding/i.test(L.text)) for (const c of L.cells) { const a = parseAmount(c.text); if (a) balances.add(a.value); }
+    }
     for (let i = 0; i < allLines.length; i++) {
       const L = allLines[i];
       const hd = findHeader(L); if (hd) { header = hd; continue; }
       const amtCells = L.cells.filter(c => parseAmount(c.text));
-      // 1) "Transaction Totals  1,234.00  5,678.00" under Deposits / Withdrawals columns
-      if (amtCells.length && /transaction\s+totals?|^totals?\s*$|^total\s+(debits?|credits?|withdrawals?|deposits?|amount)/i.test(L.cells[0].text)) {
+      // 1) "Transaction Totals  1,234.00  5,678.00" under the Deposits / Withdrawals columns
+      if (amtCells.length && /transaction\s+totals?|^totals?\s*$|^total\s+(debits?|credits?|withdrawals?|deposits?)\b/i.test(L.cells[0].text)) {
         const label = L.cells[0].text;
-        if (header) for (const c of amtCells) { const col = nearestCol(c, header); const v = parseAmount(c.text).value; if (col === 'debit' && debit == null) debit = v; if (col === 'credit' && credit == null) credit = v; }
-        else if (amtCells.length === 1) { const v = parseAmount(amtCells[0].text).value; if (/debit|withdraw/i.test(label) && debit == null) debit = v; if (/credit|deposit/i.test(label) && credit == null) credit = v; }
+        if (header) for (const c of amtCells) {
+          const col = nearestCol(c, header), v = parseAmount(c.text).value;
+          if (col === 'debit' && tt.debit == null) tt.debit = v;
+          if (col === 'credit' && tt.credit == null) tt.credit = v;
+        } else if (amtCells.length === 1) {
+          const v = parseAmount(amtCells[0].text).value;
+          if (/debit|withdraw/i.test(label) && tt.debit == null) tt.debit = v;
+          if (/credit|deposit/i.test(label) && tt.credit == null) tt.credit = v;
+        }
         continue;
       }
-      // 2) summary table: a row of labels with a row of amounts right under it
+      // 2) summary table: heading row (possibly two lines) with a row of amounts right under it
       const N = allLines[i + 1];
       if (amtCells.length || !N || N.page !== L.page || L.y - N.y > 22 || L.cells.length < 2) continue;
       const vals = N.cells.filter(c => parseAmount(c.text));
       if (vals.length < 2) continue;
+      const U = allLines[i - 1] && allLines[i - 1].page === L.page && allLines[i - 1].y - L.y <= 16 && !allLines[i - 1].cells.some(c => parseAmount(c.text)) ? allLines[i - 1] : null;
+      const nearest = (line, vc) => { let best = null, bd = 1e9; for (const c of line.cells) { const d = Math.abs(c.x + c.w / 2 - vc); if (d < bd) { bd = d; best = c; } } return bd <= 70 ? best : null; };
       for (const v of vals) {
         const vc = v.x + v.w / 2;
-        let lab = null, bd = 1e9;
-        for (const c of L.cells) { const d = Math.abs(c.x + c.w / 2 - vc); if (d < bd) { bd = d; lab = c; } }
-        if (!lab || bd > 70 || RE_TOT_SKIP.test(lab.text)) continue;
+        const a = nearest(L, vc), b = U ? nearest(U, vc) : null;
+        const label = [b && b.text, a && a.text].filter(Boolean).join(' ');
+        if (!label || RE_TOT_SKIP.test(label) || /\(\s*(dr|cr)\s*=/i.test(label)) continue;
         const val = parseAmount(v.text).value;
-        if (RE_TOT_CR.test(lab.text) && credit == null) credit = val;
-        else if (RE_TOT_DR.test(lab.text) && debit == null) debit = val;
+        if (balances.has(val)) continue;
+        if (RE_TOT_CR.test(label) && st.credit == null) st.credit = val;
+        else if (RE_TOT_DR.test(label) && st.debit == null) st.debit = val;
       }
     }
-    return debit == null && credit == null ? null : { debit, credit };
+    const pick = tt.debit != null || tt.credit != null ? tt : st;
+    if (pick.debit == null && pick.credit == null) return null;
+    if (pick === st && pick.debit != null && pick.debit === pick.credit) return null;   // same figure on both sides: not trustworthy
+    return { debit: pick.debit, credit: pick.credit };
   }
 
   /**
@@ -1644,6 +1664,7 @@ else if (typeof exports === 'object')
 
   // ---------- Import ----------
   let pending = []; // parsed files awaiting confirmation
+  let recheckId = null;
   let importAcct = null;
   function renderImport() {
     if (!importAcct || !acct(importAcct)) importAcct = S.accounts[0] ? S.accounts[0].id : null;
@@ -1664,11 +1685,12 @@ else if (typeof exports === 'object')
       </section>
       <div id="pending">${pending.map(renderPending).join('')}</div>
       ${S.imports.length ? `<section class="card"><h3>Past imports</h3>
-        <p class="muted small">Each import is checked against the totals printed on the statement, using the transactions you have now. If one shows ⚠, click Undo and import that file again.</p>
+        <p class="muted small">Each import is checked against the totals printed on the statement, using the transactions you have now. <b>Re-check</b> re-reads the totals from the PDF (pick the same file) without changing anything. If it still shows ⚠, use Undo and import the file again.</p>
         ${S.imports.slice().reverse().map(im => `<div class="imp" data-imp="${im.id}">
         <div><b>${h(im.file)}</b><div class="muted small">${h((acct(im.accountId) || {}).name || '?')} · ${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) + ' · ' : ''}${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
           <div class="small">${importCheck(im)}</div></div>
-        <button class="undoImp">Undo</button></div>`).join('')}</section>` : ''}`;
+        <div class="impBtns"><button class="recheckImp" title="Pick the same PDF again to re-read its totals. Nothing is changed or undone.">Re-check</button><button class="undoImp">Undo</button></div></div>`).join('')}
+        <input type="file" id="recheckFile" accept="application/pdf,.pdf" hidden></section>` : ''}`;
   }
   function renderPending(p, i) {
     const a = acct(p.accountId);
@@ -1805,7 +1827,7 @@ else if (typeof exports === 'object')
 
   /** Past import vs. the statement's printed totals, using the transactions as they are now. */
   function importCheck(im) {
-    if (!im.checked) return '<span class="muted">Not checked — imported before the totals check existed. Undo and import again to check it.</span>';
+    if (!im.checked) return '<span class="muted">Not checked yet (imported before the totals check existed). Tap Re-check and pick the same PDF.</span>';
     if (!im.totals) return '<span class="muted">The statement has no totals the app could read.</span>';
     const ts = S.txns.filter(t => t.importId === im.id);
     const out = ts.filter(t => t.dir === 'debit').reduce((s2, t) => s2 + t.amount, 0) + (im.skippedOut || 0);
@@ -2196,6 +2218,8 @@ else if (typeof exports === 'object')
       if (el.classList.contains('allChk')) { P.rows.forEach(r => r.include = el.checked); return render(); }
       if (R && el.classList.contains('pDir')) { R.dir = R.dir === 'credit' ? 'debit' : 'credit'; R.unsure = false; const rule = bestRule(R); R.categoryId = rule ? rule.categoryId : null; return render(); }
     }
+    const rc = el.closest('[data-imp]');
+    if (rc && el.classList.contains('recheckImp')) { recheckId = rc.dataset.imp; $('#recheckFile').click(); return; }
     const ir = el.closest('[data-imp]');
     if (ir && el.classList.contains('undoImp')) {
       const im = S.imports.find(x => x.id === ir.dataset.imp);
@@ -2291,6 +2315,21 @@ else if (typeof exports === 'object')
     if (el.id === 'fAcct') { F.acct = el.value; return render(); }
     if (el.id === 'fCat') { F.cat = el.value; return render(); }
     if (el.id === 'file') { handleFiles(Array.from(el.files)); el.value = ''; return; }
+    if (el.id === 'recheckFile') {
+      const f = el.files[0], im = S.imports.find(x => x.id === recheckId); el.value = '';
+      if (!f || !im) return;
+      const a = acct(im.accountId);
+      toast(`Reading ${f.name}…`);
+      readPdf(f).then(pages => {
+        const r = parseStatement(pages, { accountType: a && a.type === 'card' ? 'card' : 'bank' });
+        im.totals = r.totals || null; im.checked = true; im.ocr = !!pages.ocr;
+        if (f.name !== im.file) im.recheckedWith = f.name;
+        save(); render();
+        const res = importCheck(im).replace(/<[^>]+>/g, '');
+        toast(r.totals ? `Re-checked: ${res}` : 'Re-checked: this statement has no totals the app could read.', { error: /⚠/.test(res) });
+      }).catch(e => toast(`Couldn't read ${f.name}: ${e.message || e}`, { error: true }));
+      return;
+    }
     if (el.id === 'impAcct') { importAcct = el.value; return render(); }
     if (el.id === 'rfMonth') { RF.month = el.value; return render(); }
     if (el.id === 'rfAcct') { RF.acct = el.value; return render(); }
@@ -2358,7 +2397,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.29-2219';
+window.APP_VERSION = '2026.11.29-2248';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
