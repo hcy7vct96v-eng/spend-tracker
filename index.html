@@ -175,7 +175,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-0123';</script>
+<script>window.APP_VERSION = '2026.11.30-0154';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="modal" class="hidden"></div>
@@ -648,7 +648,14 @@ else if (typeof exports === 'object')
     return null;
   }
 
+  /** Figures clearly to the right of the Deposits/Withdrawals columns are balances, even when there's no "Balance" heading. */
+  function isBalanceByPosition(cell, header) {
+    if (header.balance) return false;
+    const edge = Math.max(header.debit ? header.debit.right : 0, header.credit ? header.credit.right : 0);
+    return cell.x + cell.w / 2 > edge + 30;
+  }
   function nearestCol(cell, header) {
+    if (isBalanceByPosition(cell, header)) return 'balance';
     const cc = cell.x + cell.w / 2, cr = cell.x + cell.w;
     let best = null, bestD = Infinity;
     for (const k of ['debit', 'credit', 'balance']) {
@@ -710,7 +717,7 @@ else if (typeof exports === 'object')
         const a = parseAmount(c.text);
         if (a) {
           const col = nearestCol(c, header), hc = header[col];
-          const dist = hc ? Math.min(Math.abs(c.x + c.w / 2 - hc.center), Math.abs(c.x + c.w - hc.right)) : 1e9;
+          const dist = isBalanceByPosition(c, header) ? 0 : hc ? Math.min(Math.abs(c.x + c.w / 2 - hc.center), Math.abs(c.x + c.w - hc.right)) : 1e9;
           if (dist < 45) {
             if (col === 'balance') bal = { ...a, value: a.suffix === 'dr' ? -a.value : a.value };   // "DR" balance = overdrawn
             else if (col === 'debit' && a.value) deb = a; else if (col === 'credit' && a.value) cre = a;
@@ -721,8 +728,9 @@ else if (typeof exports === 'object')
       }
       const t = text.join(' ').trim();
       if (bal || deb || cre || t) seenRow = true;
-      if (RE_SKIP.test(t)) {
+      if (RE_SKIP.test(t) || /^opening\s+balance$/i.test(t)) {
         if (bal) { if (RE_OPENING.test(t) && opening == null && !txns.length) opening = bal.value; lastBal = bal.value; }
+        else if (/opening\s+bal/i.test(t) && opening == null && !txns.length) { opening = 0; lastBal = 0; }   // new account: opening balance printed blank
         if (/carried\s+forward|^c\/f\b/i.test(t)) inTable = false;
         continue;
       }
@@ -988,6 +996,7 @@ else if (typeof exports === 'object')
         if (RE_OPENING.test(line.text)) {
           const amts = line.cells.map(c => parseAmount(c.text)).filter(Boolean);
           if (amts.length) opening = amts[amts.length - 1].value;
+          else if (/^\s*opening\s+balance\s*$/i.test(line.text) && opening == null && !txns.length) opening = 0;
           else { const m = /([\d,]+\.\d{2})/.exec(line.text); if (m) opening = parseFloat(m[1].replace(/,/g, '')); }
         }
         // continuation of the previous narration
@@ -1134,6 +1143,25 @@ else if (typeof exports === 'object')
         if (asDebit && !asCredit && t.dir !== 'debit') { if (t.dir) flips++; t.dir = 'debit'; t.how += '+bal'; }
         else if (asCredit && !asDebit && t.dir !== 'credit') { if (t.dir) flips++; t.dir = 'credit'; t.how += '+bal'; }
       }
+      // A row whose amount disagrees with its balances: if the NEXT row (or the closing balance) confirms this row's balance,
+      // the balances are right and the amount was misread -> take the amount from the change in balance.
+      let closingBal = null;
+      for (const L of allLines) if (/closing\s+bal/i.test(L.text)) { const a2 = L.cells.map(c => parseAmount(c.text)).filter(Boolean); if (a2.length) { const z = a2[a2.length - 1]; closingBal = z.suffix === 'dr' ? -z.value : z.value; } }
+      let fixed = 0;
+      for (let i = 0; i < txns.length; i++) {
+        const t = txns[i];
+        if (!t.mismatch) continue;
+        const prevBal = i > 0 ? txns[i - 1].balance : opening;
+        if (t.balance == null || prevBal == null) continue;
+        const nx = txns[i + 1];
+        const confirmed = nx ? (nx.balance != null && Math.abs(Math.abs(nx.balance - t.balance) - nx.amount) < 0.02) : (closingBal != null && Math.abs(closingBal - t.balance) < 0.02);
+        if (!confirmed) continue;
+        const diff = Math.round((t.balance - prevBal) * 100) / 100;
+        if (!diff) continue;
+        t.readAs = t.amount; t.amount = Math.abs(diff); t.dir = diff > 0 ? 'credit' : 'debit';
+        t.mismatch = false; t.balFix = true; t.how += '+balfix'; fixed++;
+      }
+      if (fixed) warnings.push(`${fixed} amount(s) were misread by the scan and didn't match the running balance; they were corrected from the balances and are marked "amount corrected".`);
       // first row with unknown direction: infer from the next row
       for (let i = 0; i < txns.length; i++) {
         const t = txns[i];
@@ -1182,9 +1210,12 @@ else if (typeof exports === 'object')
       if (cs.debit != null || cs.credit != null) tot = { debit: cs.debit, credit: cs.credit, source: [cs.dLabels.length && cs.dLabels.map(x => `"${x.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`).join(' + '), cs.cLabel && `"${cs.cLabel.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`].filter(Boolean).join(' and ') };
     }
     const bals = findBalances(allLines, isCard, opening, foundSums);
+    let hdrFound = null; for (const L of allLines) { const hh = findHeader(L); if (hh) { hdrFound = hh; break; } }
+    const diagInfo = { header: hdrFound ? ['debit', 'credit', 'balance'].filter(k => hdrFound[k]).join('+') + (hdrFound.balance ? '' : ' (balance by position)') : 'none', opening, mode: txns.length && txns[0].how && /block|frombal/.test(txns[0].how) ? 'block' : 'rows' };
     return {
+      diag: diagInfo,
       totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
-      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', dateGuess: !!t.dateGuess, how: t.how })),
+      txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', balFix: !!t.balFix, readAs: t.readAs, dateGuess: !!t.dateGuess, how: t.how })),
       warnings, opening, lines: allLines
     };
   }
@@ -1866,7 +1897,7 @@ else if (typeof exports === 'object')
       ${p.warnings.map(w => `<div class="warnbox">${h(w)}</div>`).join('')}
       <div class="tablewrap short"><table class="tx"><thead><tr><th><input type="checkbox" class="allChk" checked></th><th>Date</th><th>Description</th><th>Category guess</th><th class="num">Amount</th></tr></thead><tbody>
       ${p.rows.map((r, j) => `<tr data-r="${j}" class="${r.unsure || r.mismatch || r.dateGuess ? 'unsure' : ''} ${r.dup ? 'dup' : ''}"><td><input type="checkbox" class="rowChk" ${r.include ? 'checked' : ''}></td>
-        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${noteHtml(r)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
+        <td class="nowrap">${fmtDate(r.date)}</td><td class="desc">${h(r.desc)}${noteHtml(r)}${r.dup ? ' <span class="tag">already imported</span>' : ''}${r.unsure ? ' <span class="tag warn">check in/out</span>' : ''}${r.mismatch ? ' <span class="tag warn">check amount</span>' : ''}${r.fromBal ? ' <span class="tag" title="This amount wasn\'t readable; it was worked out from the change in balance">amount from balance</span>' : ''}${r.balFix ? ` <span class="tag warn" title="The scan read ${money(r.readAs, true)}, which didn't match the running balance. Corrected from the balances.">amount corrected (read ${money(r.readAs, true)})</span>` : ''}${r.dateGuess ? ' <span class="tag warn">check date</span>' : ''}</td>
         <td class="muted">${r.categoryId ? h(cat(r.categoryId).name) : '<i>needs review</i>'}</td>
         <td class="num nowrap ${r.dir === 'credit' ? 'pos' : ''}"><button class="pDir">${r.dir === 'credit' ? '+' : '−'}</button>${money(r.amount, true)}</td></tr>`).join('')}
       </tbody></table></div>
@@ -1877,7 +1908,7 @@ else if (typeof exports === 'object')
   }
 
   function showLayout(P) {
-    const head = `Money Tracker masked layout\nAccount type: ${P.type}${P.ocr ? ' (read by OCR)' : ''}\nPages: ${P.pages.length}\nText items: ${P.pages.reduce((n, pg) => n + pg.items.length, 0)}\nCharacters: ${P.chars} (readable: ${P.readable})\nLines: ${P.lines.length}\nCheck: ${P.diag}\n---\n`;
+    const head = `Money Tracker masked layout\nAccount type: ${P.type}${P.ocr ? ' (read by OCR)' : ''}\nPages: ${P.pages.length}\nText items: ${P.pages.reduce((n, pg) => n + pg.items.length, 0)}\nCharacters: ${P.chars} (readable: ${P.readable})\nLines: ${P.lines.length}\nCheck: ${P.diag}\nApp version: ${window.APP_VERSION || '?'}\nColumns found: ${P.pdiag ? P.pdiag.header : '?'} · layout: ${P.pdiag ? P.pdiag.mode : '?'} · opening: ${P.pdiag && P.pdiag.opening != null ? 'yes' : 'no'}\nRows found: ${P.rows.length} · statement totals: ${P.totals && (P.totals.debit != null || P.totals.credit != null) ? 'found' + (P.totals.source ? ' (' + P.totals.source.replace(/[A-Za-z]/g, 'x') + ')' : '') : 'not found'} · balances: ${P.totals && P.totals.opening != null ? 'found' : 'not found'}\n---\n`;
     const txt = head + maskedLayout(P.lines.slice(0, 250)) + (P.lines.length > 250 ? `\n... (${P.lines.length - 250} more lines not included)` : '');
     modal(`<h3>Masked layout</h3>
       <p class="muted small">Letters are replaced by "x" and digits by "9", except a few column words like Date, Debit, Balance. Read through it first if you like. Then copy it, or download it as a text file and attach that.</p>
@@ -1910,6 +1941,18 @@ else if (typeof exports === 'object')
           api.SetImageFile(1, 0);
           api.Recognize(null);
           self.postMessage({ id, ok: true, tsv: api.GetTSVText() });
+        } else if (type === 'digits') {
+          // re-read small images of amounts, expecting only digits, commas and points
+          api.SetVariable('tessedit_char_whitelist', '0123456789,.');
+          api.SetVariable('tessedit_pageseg_mode', '7');
+          const out = [];
+          for (const img of e.data.images) {
+            M.FS.writeFile('/input', img); api.SetImageFile(1, 0); api.Recognize(null);
+            out.push((api.GetUTF8Text() || '').replace(/\s+/g, ''));
+          }
+          api.SetVariable('tessedit_char_whitelist', '');
+          api.SetVariable('tessedit_pageseg_mode', '3');
+          self.postMessage({ id, ok: true, texts: out });
         }
       } catch (err) { self.postMessage({ id, ok: false, error: String((err && err.message) || err) }); }
     };
@@ -1958,15 +2001,44 @@ else if (typeof exports === 'object')
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
       const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
       const image = new Uint8Array(await blob.arrayBuffer());
-      cv.width = cv.height = 0;
       const { tsv } = await ocrCall({ type: 'recognize', image }, [image.buffer]);
       const lines = {}, items = [];
       for (const row of tsv.split('\n')) {
         const c = row.split('\t'); if (c.length < 12) continue;
         const key = c.slice(1, 5).join('.'), [left, top, width, height] = c.slice(6, 10).map(Number);
         if (c[0] === '4') lines[key] = { top, height, words: [] };
-        else if (c[0] === '5' && c[11] && c[11].trim() && lines[key]) lines[key].words.push({ left, width, text: c[11].trim() });
+        else if (c[0] === '5' && c[11] && c[11].trim() && lines[key]) lines[key].words.push({ left, top, width, height, text: c[11].trim() });
       }
+      // second pass: re-read every amount on its own, zoomed in, as digits only (fixes e.g. 5 read as 6)
+      if (!window.__noDigitPass) try {
+        const amountWords = [];
+        for (const ln of Object.values(lines)) for (const w of ln.words) {
+          const core = /^([+\-−]?[₹%]?)(\d[\d,]*\.\d{1,2}|\d{3,7})([^\d]*)$/.exec(w.text);
+          if (core && (core[2].match(/\d/g) || []).length >= 3) amountWords.push({ w, pre: core[1], num: core[2], post: core[3] });
+        }
+        if (amountWords.length) {
+          const imgs = [];
+          for (const a of amountWords) {
+            const pad = Math.round(a.w.height * 0.35), Z = 2;
+            const sx = Math.max(0, a.w.left - pad), sy = Math.max(0, a.w.top - pad);
+            const sw = Math.min(cv.width - sx, a.w.width + pad * 2), sh = Math.min(cv.height - sy, a.w.height + pad * 2);
+            const cc = document.createElement('canvas'); cc.width = sw * Z; cc.height = sh * Z;
+            const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high';
+            g.drawImage(cv, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
+            const b2 = await new Promise(r => cc.toBlob(r, 'image/png'));
+            imgs.push(new Uint8Array(await b2.arrayBuffer()));
+          }
+          const { texts } = await ocrCall({ type: 'digits', images: imgs }, imgs.map(x => x.buffer));
+          amountWords.forEach((a, k) => {
+            let t = (texts[k] || '').replace(/^[.,]+|[.,]+$/g, '');
+            // the digits-only reading must look like the same kind of number (same digit count, same decimals)
+            const digits = x => (x.match(/\d/g) || []).length;
+            if (!/^\d[\d,]*(\.\d{1,2})?$/.test(t) || digits(t) !== digits(a.num) || /\./.test(t) !== /\./.test(a.num)) return;
+            if (t !== a.num) { a.w.text = a.pre + t + a.post; a.w.reread = true; }
+          });
+        }
+      } catch (e) { console.warn('digit re-read skipped', e); }
+      cv.width = cv.height = 0;
       const pageH = vp.height / S;
       for (const ln of Object.values(lines)) {
         const y = pageH - (ln.top + ln.height / 2) / S, hh = ln.height / S * 0.8;
@@ -2081,7 +2153,7 @@ else if (typeof exports === 'object')
       return row;
     });
     if (pages.ocr) r.warnings.unshift(pages.ocrReason && pages.ocrReason !== 'notext' ? 'The text stored inside this PDF wasn\'t usable, so the pages were read as images (text recognition). Check the totals before importing.' : 'This statement is an image, so it was read with text recognition. Check the totals before importing.');
-    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals };
+    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals, pdiag: r.diag };
   }
   const dupKey = t => `${t.date}|${t.amount.toFixed(2)}|${t.dir}|${t.desc.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40)}`;
 
@@ -2602,7 +2674,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-0123';
+window.APP_VERSION = '2026.11.30-0154';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
