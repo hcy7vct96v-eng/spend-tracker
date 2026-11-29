@@ -926,7 +926,11 @@ else if (typeof exports === 'object')
     // transfers first in meaning; precedence is by pattern length anyway
     ['payment received', 'ccpay', 'credit'], ['thank you for your payment', 'ccpay', 'credit'], ['payment - thank you', 'ccpay', 'credit'],
     ['cred club', 'ccpay', 'debit'], ['credit card bill', 'ccpay', 'debit'], ['cc payment', 'ccpay'], ['card payment', 'ccpay', 'debit'],
-    ['billdesk-credit card', 'ccpay', 'debit'], ['autopay si', 'ccpay'], ['self', 'self'], ['own account', 'self'],
+    ['billdesk-credit card', 'ccpay', 'debit'], ['autopay si', 'ccpay'],
+    ['credit card', 'ccpay', 'debit'], ['creditcard', 'ccpay', 'debit'], ['card bill', 'ccpay', 'debit'], ['cc bill', 'ccpay', 'debit'], ['card dues', 'ccpay', 'debit'],
+    ['sbi card', 'ccpay', 'debit'], ['sbicard', 'ccpay', 'debit'], ['hdfc card', 'ccpay', 'debit'], ['icici card', 'ccpay', 'debit'], ['axis card', 'ccpay', 'debit'],
+    ['kotak card', 'ccpay', 'debit'], ['hsbc card', 'ccpay', 'debit'], ['idfc first card', 'ccpay', 'debit'], ['onecard', 'ccpay', 'debit'], ['american express', 'ccpay', 'debit'],
+    ['au card', 'ccpay', 'debit'], ['rbl card', 'ccpay', 'debit'], ['indusind card', 'ccpay', 'debit'], ['yes bank card', 'ccpay', 'debit'], ['self', 'self'], ['own account', 'self'],
     // investments
     ['bse limited', 'mf'], ['bse star', 'mf'], ['iccl', 'mf'], ['indian clearing', 'mf'], ['mutual fund', 'mf'], ['sip', 'mf', 'debit'],
     ['groww', 'mf'], ['kuvera', 'mf'], ['paytm money', 'mf'], ['coin by zerodha', 'mf'], ['camsonline', 'mf'], ['kfintech', 'mf'],
@@ -1148,7 +1152,7 @@ else if (typeof exports === 'object')
     const r = categorize(t, S.rules, { useBuiltins: S.settings.useBuiltins !== false });
     if (r) return r;
     const sm = S.settings.smallUpi;
-    if (sm && sm.on && sm.categoryId && cat(sm.categoryId) && t.dir === 'debit' && t.amount <= sm.max && /UPI/i.test(t.desc)) return { id: 'smallupi', categoryId: sm.categoryId };
+    if (sm && sm.on && sm.categoryId && cat(sm.categoryId) && t.dir === 'debit' && t.amount <= sm.max && (!sm.upiOnly || /UPI/i.test(t.desc))) return { id: 'smallupi', categoryId: sm.categoryId };
     return null;
   }
   function applyRules(list) {
@@ -1786,12 +1790,21 @@ else if (typeof exports === 'object')
           <td><code>${h(r.pattern)}</code></td><td class="muted">${r.dir === 'debit' ? 'money out' : r.dir === 'credit' ? 'money in' : 'in or out'}${r.accountId ? ' · ' + h((acct(r.accountId) || {}).name || '') : ''}</td>
           <td><select class="ruleCat">${catOptions(r.categoryId, false)}</select></td><td class="num muted">${counts[r.id] || 0} matches</td><td><button class="icon delRule" title="Delete rule">🗑</button></td></tr>`).join('')}</table>`
         : '<p class="muted">None yet. They get created when you sort things in Review.</p>'}</section>
-      <section class="card"><h3>Small UPI payments</h3>
-        <p class="muted small">Tea, snacks and other small UPI payments come from a different shop name every time. Anything not recognised by the rules above can go into one category automatically.</p>
-        <div class="formrow"><label class="chk"><input type="checkbox" id="smOn" ${(S.settings.smallUpi || {}).on ? 'checked' : ''}> UPI payments up to ₹</label>
+      <section class="card"><h3>Small payments</h3>
+        <p class="muted small">Tea, snacks and other small payments come from a different shop name every time. Any small payment that no other rule recognises can go into one category automatically.</p>
+        <div class="formrow"><label class="chk"><input type="checkbox" id="smOn" ${(S.settings.smallUpi || {}).on ? 'checked' : ''}> Sort unrecognised payments up to ₹</label>
           <input id="smMax" type="number" min="1" step="1" style="width:100px" value="${(S.settings.smallUpi || {}).max || 200}">
-          <span>go to</span><select id="smCat">${catOptions((S.settings.smallUpi || {}).categoryId || 'food', false)}</select></div>
-        <p class="muted small">${S.txns.filter(t => t.ruleId === 'smallupi').length} transactions sorted this way. You can still change any of them.</p></section>
+          <span>into</span><select id="smCat">${catOptions((S.settings.smallUpi || {}).categoryId || 'food', false)}</select></div>
+        <label class="chk small"><input type="checkbox" id="smUpi" ${(S.settings.smallUpi || {}).upiOnly ? 'checked' : ''}> Only if the description mentions UPI</label>
+        ${(() => {
+          const sm = S.settings.smallUpi || {}, max = sm.max || 200;
+          const done = S.txns.filter(t => t.ruleId === 'smallupi').length;
+          const left = S.txns.filter(t => !t.categoryId && t.dir === 'debit' && t.amount <= max);
+          const byUser = S.txns.filter(t => t.catBy === 'user' && t.dir === 'debit' && t.amount <= max).length;
+          return `<p class="muted small">${sm.on ? `<b>${done}</b> payment${done !== 1 ? 's' : ''} sorted this way.` : 'Switched off.'}
+            ${left.length ? ` ${left.length} unsorted payment${left.length !== 1 ? 's' : ''} up to ${money(max)} ${sm.on ? 'still left (they don\'t mention UPI)' : 'would be sorted if you switch this on'}.` : ''}
+            ${byUser ? ` Payments you categorised yourself are never changed (${byUser} up to ${money(max)}).` : ''}</p>`;
+        })()}</section>
       <section class="card"><label class="chk"><input type="checkbox" id="useBuiltins" ${S.settings.useBuiltins !== false ? 'checked' : ''}> Use built-in rules for common Indian merchants (${BUILTIN.length})</label>
         <details><summary>See built-in rules</summary>${Object.entries(byCat).map(([c, ps]) => `<p><b>${h((cat(c) || { name: c }).name)}:</b> <span class="muted small">${ps.map(h).join(', ')}</span></p>`).join('')}</details></section>`;
   }
@@ -2012,10 +2025,10 @@ else if (typeof exports === 'object')
     if (row && el.classList.contains('catSel')) return setCategory(txById(row.dataset.id), el.value);
     const rl = el.closest('tr[data-rule]');
     if (rl && el.classList.contains('ruleCat')) { const r = S.rules.find(x => x.id === rl.dataset.rule); r.categoryId = el.value; applyRules(); save(); return render(); }
-    if (['smOn', 'smMax', 'smCat'].includes(el.id)) {
-      S.settings.smallUpi = { on: $('#smOn').checked, max: Math.max(1, parseFloat($('#smMax').value) || 200), categoryId: $('#smCat').value };
+    if (['smOn', 'smMax', 'smCat', 'smUpi'].includes(el.id)) {
+      S.settings.smallUpi = { on: $('#smOn').checked, max: Math.max(1, parseFloat($('#smMax').value) || 200), categoryId: $('#smCat').value, upiOnly: $('#smUpi').checked };
       applyRules(); save(); render();
-      if (S.settings.smallUpi.on) toast(`${S.txns.filter(t => t.ruleId === 'smallupi').length} small UPI payments → ${cat(S.settings.smallUpi.categoryId).name}.`);
+      if (S.settings.smallUpi.on) toast(`${S.txns.filter(t => t.ruleId === 'smallupi').length} small payments → ${cat(S.settings.smallUpi.categoryId).name}.`);
       return;
     }
     if (el.id === 'useBuiltins') { S.settings.useBuiltins = el.checked; applyRules(); save(); return render(); }
