@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1624';</script>
+<script>window.APP_VERSION = '2026.11.30-1641';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -2290,13 +2290,19 @@ else if (typeof exports === 'object')
           for (const w of ln.words) {
             const t = w.text.replace(/^[+\-−]/, '');
             const money = /\d\.\d{2}$|\d,\d{2,3}(,\d{3})?$|\d\.\d{2}\s?(cr|dr)$/i.test(t) || (hasDate && /^\S?[\d,]{4,10}$/.test(t));
-            if (!money || /^(19|20)\d{2}$/.test(t) || /^\d{1,2}:\d{2}/.test(t)) continue;
+            if (!money || /^(19|20)\d{2}$/.test(t) || /^\d{1,2}:\d{2}/.test(t) || /\d[.\/-]\d{2}[.\/-]\d{2}/.test(t)) continue;
             const ext = Math.round(w.height * 1.3);
             const reg = { left: Math.max(0, w.left - ext), top: w.top, width: w.width + Math.min(ext, w.left), height: w.height };
             const segs = glyphSegs(cv, reg); if (!segs) continue;
             const maxH = Math.max(...segs.map(g => g.h));
-            const lead = segs.find(g => g.h >= maxH * 0.8);                // "+" and "-" are shorter, so they're skipped
-            if (!lead) continue;
+            const full = segs.filter(g => g.h >= maxH * 0.8);              // "+" and "-" are shorter, so they're skipped
+            // the ₹ sits right against the number: start from the first symbol inside the word and step left only across
+            // normal letter gaps, so an icon or box edge further left is never taken for the ₹
+            let k0 = full.findIndex(g => g.x0 + g.b >= w.left);
+            if (k0 < 0) continue;
+            while (k0 > 0 && (full[k0].x0 + full[k0].a) - (full[k0 - 1].x0 + full[k0 - 1].b) <= Math.max(3, maxH * 0.8)) k0--;
+            const lead = full[k0];
+            if (window.__gapDbg2) window.__gapDbg2.push({ t: w.text, maxH, gaps: full.slice(0, 4).map((g, j) => j ? (g.x0 + g.a) - (full[j - 1].x0 + full[j - 1].b) : null), firstIn: full.findIndex(g => g.x0 + g.b >= w.left) });
             const cutX = lead.x0 + lead.b + 1;
             if (window.__dropDbg) window.__dropDbg.push({ t: w.text, h: w.height, wl: w.left, segs: segs.map(g => `${g.x0 + g.a}-${g.x0 + g.b}:${g.h}`).join(' ') });
             if (cutX >= w.left + w.width - w.height * 0.5) continue;       // nothing left to read
@@ -3201,7 +3207,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1624';
+window.APP_VERSION = '2026.11.30-1641';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
