@@ -90,7 +90,9 @@ table { border-collapse:collapse; width:100%; }
 .tx tr.unc td { background:var(--unc); }
 .tx tr.dup td { opacity:.5; }
 .tx tr.unsure td { background:var(--warnbg); }
-.tx td.desc { max-width:420px; } .tx td.desc > span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tx td.desc { max-width:420px; overflow-wrap:anywhere; } .tx td.desc > span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+.tx td.desc > span.open { white-space:normal; overflow-wrap:anywhere; }
+.catGroup { border:1px solid var(--line); border-radius:10px; padding:4px 10px; margin:8px 0; } .catGroup summary { cursor:pointer; padding:6px 0; } .catGroup[open] summary { border-bottom:1px solid var(--line); margin-bottom:4px; }
 .tx select.catSel { max-width:190px; }
 .dirBtn, .pDir { min-height:0; padding:0 7px; margin-right:6px; font-weight:700; border-radius:6px; }
 .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:6px; background:var(--surface2); color:var(--text2); margin-left:4px; }
@@ -156,7 +158,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
     background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:8px; }
   table.tx tr.unc { background:var(--unc); } table.tx tr.unc td { background:none; }
   table.tx td { display:block; padding:0; border:0; }
-  table.tx td.desc { grid-area:desc; max-width:none; font-weight:550; } table.tx td.desc > span { white-space:normal; word-break:break-word; }
+  table.tx td.desc { grid-area:desc; max-width:none; font-weight:550; } table.tx td.desc > span { white-space:normal; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } table.tx td.desc > span.open { -webkit-line-clamp:unset; display:block; }
   table.tx td.num { grid-area:amt; font-weight:650; }
   table.tx td:nth-child(1):not(.desc) { grid-area:meta; font-size:13px; color:var(--text2); }
   table.tx td:nth-child(2):not(.desc) { grid-area:meta; font-size:13px; padding-left:90px; }
@@ -187,7 +189,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1833';</script>
+<script>window.APP_VERSION = '2026.11.30-2206';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -1111,8 +1113,35 @@ else if (typeof exports === 'object')
     }
     let repairedDates = 0, noDecRows = 0, undated = 0, plusRows = 0;
 
+    // Loose text lines between two rows belong to whichever row they sit tighter to. Most banks continue a
+    // description BELOW its date (even spacing keeps them with the row above), but some (Axis) start it on the
+    // line ABOVE the date: those lines are much closer to the next row, so they lead into it.
+    {
+      const isRowish = l => matchDateLoose(l.cells[0].text) || l.cells.some(c => parseAmount(c.text));
+      for (let i = 0; i < allLines.length; i++) {
+        if (isRowish(allLines[i]) || allLines[i].merged || allLines[i].summary) continue;
+        let j = i; while (j + 1 < allLines.length && allLines[j + 1].page === allLines[i].page && !isRowish(allLines[j + 1]) && !allLines[j + 1].merged) j++;
+        const B = allLines[j + 1], A = allLines[i - 1];
+        if (!B || B.page !== allLines[i].page || !matchDateLoose(B.cells[0].text)) { i = j; continue; }
+        const run = allLines.slice(i, j + 1);
+        if (run.some(l => findHeader(l) || RE_SKIP.test(l.text) || /page\s+\d|statement\s+of|^\*/i.test(l.text))) { i = j; continue; }
+        // gaps: A -> first, between run lines, last -> B
+        const ys = [A && A.page === B.page ? A.y : null, ...run.map(l => l.y), B.y];
+        const gaps = []; for (let k = 1; k < ys.length; k++) gaps.push(ys[k - 1] == null ? Infinity : ys[k - 1] - ys[k]);
+        const h = B.h || 8, gB = gaps[gaps.length - 1];
+        if (gB > h * 1.6) { i = j; continue; }
+        // split at the biggest gap, but only when it is clearly bigger than the gap into B
+        let split = 0, big = gaps[0];
+        for (let k = 1; k < gaps.length - 1; k++) if (gaps[k] > big) { big = gaps[k]; split = k; }
+        if (!(big > gB * 1.2)) { i = j; continue; }
+        for (let k = split; k < run.length; k++) run[k].leadNext = true;
+        i = j;
+      }
+    }
+    let lead = [];
     for (const line of allLines) {
       if (line.merged || line.summary) continue;
+      if (line.leadNext) { lead.push(line.text); continue; }
       const h = findHeader(line);
       if (h) { header = h; cur = null; lastLine = line; continue; }
 
@@ -1150,7 +1179,7 @@ else if (typeof exports === 'object')
           const gap = lastLine.y - line.y;
           const hasAmt = line.cells.some(c => parseAmount(c.text));
           const inDescCol = cur.descX == null || first.x >= cur.descX - 15;
-          if (!hasAmt && gap > 0 && gap <= Math.max(line.h, 6) * 1.7 && inDescCol && cur.cont < 4 &&
+          if (!hasAmt && gap > 0 && gap <= Math.max(line.h, 6) * 2.0 && inDescCol && cur.cont < 8 &&
               !/page\s+\d|statement|generated|^\*/i.test(line.text) && !RE_SKIP.test(line.text)) {
             cur.desc += (/[-\/]$/.test(cur.desc) ? '' : ' ') + line.text;
             cur.cont++; lastLine = line; continue;
@@ -1199,6 +1228,7 @@ else if (typeof exports === 'object')
         if (descParts.length && /^[A-Z0-9]{10,}$/i.test(c.text) && (c.text.match(/\d/g) || []).length >= 8) continue; // ref/cheque no. column
         if (/^\d{10,}$/.test(c.text)) continue;   // serial / reference number column before the description
         if (isCard && descParts.length && /^[-−]?\d{1,5}$/.test(c.text) && c.x - (descCells[descCells.length - 1].x + descCells[descCells.length - 1].w) > 15 && cells.slice(i + 1).some(z => parseAmount(z.text))) continue;   // reward points column
+        if (amts.length && /^\d{1,6}$/.test(c.text)) continue;   // a code column after the amounts (Axis "Init." branch code)
         if (descX == null) descX = c.x;
         descParts.push(c.text); descCells.push(c);
       }
@@ -1260,7 +1290,9 @@ else if (typeof exports === 'object')
         } else y = new Date().getFullYear();
       }
       if (dm.repaired) repairedDates++;
-      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt, lineY: line.y };
+      const leadText = lead.join(' '); lead = [];
+      const fullDesc = leadText ? (leadText + (/[-\/]$/.test(leadText) ? '' : ' ') + (desc || '')).trim() : desc;
+      cur = { date: iso(y, mo, d), desc: fullDesc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt, lineY: line.y };
       txns.push(cur);
       lastLine = line;
     }
@@ -1626,7 +1658,12 @@ else if (typeof exports === 'object')
     ['income tax', 'tax'], ['tin-nsdl', 'tax'], ['advance tax', 'tax'], ['self assessment', 'tax'], ['cbdt', 'tax'], ['tax payment', 'tax'], ['e-pay tax', 'tax'], ['gst payment', 'tax'],
     ['property tax', 'proptax'], ['municipal', 'proptax'], ['bbmp', 'proptax'], ['mcgm', 'proptax'], ['ghmc', 'proptax'], ['nagar nigam', 'proptax'], ['corporation tax', 'proptax'],
     ['donation', 'donation'], ['temple', 'donation'], ['giveindia', 'donation'], ['ketto', 'donation'], ['trust', 'donation', 'debit'], ['foundation', 'donation', 'debit'], ['pm cares', 'donation'], ['gift', 'gifts'], ['ferns n petals', 'gifts'], ['igp', 'gifts'],
-  ].map(([pattern, categoryId, dir], i) => ({ id: 'b' + i, pattern, categoryId, dir: dir || 'any', builtin: true }));
+    // Money IN by ACH / NACH from a company is a dividend (or a mutual-fund IDCW payout). These outrank any word in the
+    // company's name ("…PETROLEUM…" must not make an HPCL dividend "Fuel"). ACH/NACH debits (EMIs, SIPs) are untouched.
+    ['ach-cr', 'dividend', 'credit', 100], ['ach cr', 'dividend', 'credit', 100], ['ach/cr', 'dividend', 'credit', 100], ['achcr', 'dividend', 'credit', 100],
+    ['nach-cr', 'dividend', 'credit', 100], ['nach cr', 'dividend', 'credit', 100], ['ach c-', 'dividend', 'credit', 100], ['ach credit', 'dividend', 'credit', 100],
+    ['idcw', 'dividend', 'credit', 100],
+  ].map(([pattern, categoryId, dir, prio], i) => ({ id: 'b' + i, pattern, categoryId, dir: dir || 'any', builtin: true, prio: prio || 0 }));
 
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   const reCache = new Map();
@@ -1653,7 +1690,7 @@ else if (typeof exports === 'object')
       for (const r of rules) {
         if (r.accountId && r.accountId !== txn.accountId) continue;
         if (!ruleMatches(r, txn.desc, txn.dir)) continue;
-        const score = r.pattern.length + (r.dir && r.dir !== 'any' ? 0.5 : 0) + (r.accountId ? 0.25 : 0);
+        const score = r.pattern.length + (r.dir && r.dir !== 'any' ? 0.5 : 0) + (r.accountId ? 0.25 : 0) + (r.prio || 0);
         if (!best || score > best.score) best = { rule: r, score };
       }
       return best && best.rule;
@@ -1719,7 +1756,7 @@ else if (typeof exports === 'object')
   // ---------- state ----------
   let S = load();
   function blank() {
-    return { version: 2, mnotes: {}, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
+    return { version: 3, mnotes: {}, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
   }
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw); return migrate(Object.assign(blank(), s)); } } catch (e) { console.warn(e); }
@@ -1742,6 +1779,7 @@ else if (typeof exports === 'object')
     if (!Array.isArray(st.taxGroups) || !st.taxGroups.length) st.taxGroups = TAX_GROUPS.map(g => ({ ...g }));
     else for (const g of TAX_GROUPS) if (!st.taxGroups.find(x => x.id === g.id)) st.taxGroups.push({ ...g });
     if ((st.version || 1) < 2) { st.version = 2; st._reapply = true; }
+    if (st.version < 3) { st.version = 3; st._reapply = true; }   // dividend (ACH/NACH credit) rules: re-sort automatically sorted transactions once
     return st;
   }
   let saveTimer = null;
@@ -2024,7 +2062,7 @@ else if (typeof exports === 'object')
     const a = acct(t.accountId);
     return `<tr data-id="${t.id}" class="${!t.categoryId ? 'unc' : ''} ${t.unsure ? 'unsure' : ''}">
       <td class="nowrap">${fmtDate(t.date)}</td><td class="nowrap muted">${h(a ? a.name : '?')}</td>
-      <td class="desc"><span title="${h(t.desc)}">${h(t.desc)}</span>${noteHtml(t)}
+      <td class="desc"><span class="dfull" title="${h(t.desc)} (tap to see it all)">${h(t.desc)}</span>${noteHtml(t)}
         ${t.linkId ? `<span class="tag link" title="Matched with the other side of this transfer">↔ linked</span>` : ''}${t.unsure ? `<span class="tag warn" title="The parser wasn't sure if this was money in or out">check in/out</span>` : ''}</td>
       <td><select class="catSel">${catOptions(t.categoryId, true)}</select></td>
       <td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}"><button class="dirBtn" title="Switch money in / money out">${t.dir === 'credit' ? '+' : '−'}</button>${money(t.amount, true)}</td>
@@ -2086,7 +2124,7 @@ else if (typeof exports === 'object')
               <td class="desc">${h(t.desc)}${t.note ? `<div class="muted small">✎ ${h(t.note)}</div>` : ''}</td><td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
               <td><select class="oneCat"><option value="">Choose…</option>${catOptions('', false)}</select><input class="oneNote" placeholder="Note for this one (optional)" value="${h(t.note || '')}"></td></tr>`).join('')}</table>
             <button class="link oneToggle">← back to sorting them together</button>`
-          : `<ul class="samples">${ts.slice(0, 4).map(t => `<li><span class="muted">${fmtDate(t.date)} · ${h(acct(t.accountId).name)}</span> ${h(t.desc)} <b class="${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</b></li>`).join('')}${ts.length > 4 ? `<li class="muted">…and ${ts.length - 4} more</li>` : ''}</ul>
+          : `<ul class="samples">${ts.slice(0, 8).map(t => `<li><span class="muted">${fmtDate(t.date)} · ${h(acct(t.accountId).name)}</span> ${h(t.desc)} <b class="${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</b></li>`).join('')}${ts.length > 4 ? `<li class="muted">…and ${ts.length - 4} more</li>` : ''}</ul>
           ${ts.length > 1 ? `<button class="link oneToggle">These aren't all the same — sort them one by one</button>` : ''}
           <div class="formrow">
             <select class="gCat"><option value="">Choose category…</option>${catOptions('', false)}</select>
@@ -2103,7 +2141,9 @@ else if (typeof exports === 'object')
   let recheckId = null;
   let importErrors = [];
   let importAcct = null;
-  const openImpGroups = new Set();
+  const openImpGroups = new Set(), openCatGroups = new Set();
+  document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('catGroup')) { if (d.open) openCatGroups.add(d.dataset.ty); else openCatGroups.delete(d.dataset.ty); } }, true);
+  document.addEventListener('click', e => { const sp = e.target.closest && e.target.closest('.dfull'); if (sp) sp.classList.toggle('open'); });
   document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('impGroup')) { if (d.open) openImpGroups.add(d.dataset.acct); else openImpGroups.delete(d.dataset.acct); } }, true);
   function renderImport() {
     if (!importAcct || !acct(importAcct)) importAcct = S.accounts[0] ? S.accounts[0].id : null;
@@ -2875,16 +2915,16 @@ else if (typeof exports === 'object')
       <section class="card"><h3>Categories</h3>
         <p class="muted small">"For CA" decides which group a category lands in on the For CA tab: one for money going out, one for money coming in (e.g. a mutual fund purchase vs. a redemption).</p>
         <div class="formrow"><span class="muted small">Order: use ↑ ↓ to move a category within its group. Lists everywhere in the app follow this order.</span><button id="catSortAZ">Sort A–Z</button></div>
-        <table class="mini cats">${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investments'], ['transfer', 'Transfers']].map(([ty, label]) => {
+        ${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investments'], ['transfer', 'Transfers']].map(([ty, label]) => {
           const list = S.categories.filter(c => c.type === ty);
           if (!list.length) return '';
-          return `<tr class="cathead"><td colspan="7"><b>${label}</b></td></tr>` + list.map((c, i) => `<tr data-cat="${c.id}">
+          return `<details class="catGroup" data-ty="${ty}" ${openCatGroups.has(ty) ? 'open' : ''}><summary><b>${label}</b> <span class="muted small">· ${list.length} categories</span></summary><table class="mini cats">` + list.map((c, i) => `<tr data-cat="${c.id}">
           <td class="nowrap ord"><button class="icon catTop" title="Move to top" ${i === 0 ? 'disabled' : ''}>⤒</button><button class="icon catUp" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="icon catDown" title="Move down" ${i === list.length - 1 ? 'disabled' : ''}>↓</button></td>
           <td><input class="catName" value="${h(c.name)}"></td>
           <td><select class="catType">${[['expense', 'Spending'], ['income', 'Income'], ['investment', 'Investment'], ['transfer', 'Transfer (ignored in totals)']].map(([v, l]) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
           <td><select class="catTaxOut" title="For CA – money out">${groupOptions(c.taxOut)}</select></td><td><select class="catTaxIn" title="For CA – money in">${groupOptions(c.taxIn)}</select></td>
-          <td class="num muted">${S.txns.filter(t => t.categoryId === c.id).length} txns</td><td><button class="icon delCat" title="Delete category">🗑</button></td></tr>`).join('');
-        }).join('')}</table>
+          <td class="num muted">${S.txns.filter(t => t.categoryId === c.id).length} txns</td><td><button class="icon delCat" title="Delete category">🗑</button></td></tr>`).join('') + '</table></details>';
+        }).join('')}
         <div class="formrow"><input id="sCatName" placeholder="New category name"><select id="sCatType"><option value="expense">Spending</option><option value="income">Income</option><option value="investment">Investment</option><option value="transfer">Transfer</option></select><button id="sCatAdd">Add</button></div></section>
       <section class="card"><h3>Backup & privacy</h3>
         <p>Your data lives only in this browser's storage on this computer. <b>Clearing browser data deletes it</b>, so export a backup now and then (keep it somewhere safe — it contains your transactions).</p>
@@ -3069,7 +3109,7 @@ else if (typeof exports === 'object')
     if (el.id === 'sCatAdd') {
       const name = $('#sCatName').value.trim(); if (!name) return; const type = $('#sCatType').value;
       const d = { expense: ['personal', 'not_income'], income: ['other_inc', 'other_inc'], investment: ['inv_buy', 'inv_redeem'], transfer: ['ignore', 'ignore'] }[type];
-      S.categories.push({ id: 'c' + uid(), name, type, taxOut: d[0], taxIn: d[1] }); save(); return render();
+      S.categories.push({ id: 'c' + uid(), name, type, taxOut: d[0], taxIn: d[1] }); openCatGroups.add(type); save(); return render();
     }
     if (el.id === 'caCsvSum') return caCsv(false);
     if (el.id === 'caCsvDet') return caCsv(true);
@@ -3157,7 +3197,7 @@ else if (typeof exports === 'object')
     if (ar && el.classList.contains('acctType')) { acct(ar.dataset.acct).type = el.value; save(); return; }
     const cr = el.closest('tr[data-cat]');
     if (cr && el.classList.contains('catName')) { cat(cr.dataset.cat).name = el.value.trim() || 'Category'; save(); return; }
-    if (cr && el.classList.contains('catType')) { cat(cr.dataset.cat).type = el.value; save(); return render(); }
+    if (cr && el.classList.contains('catType')) { cat(cr.dataset.cat).type = el.value; openCatGroups.add(el.value); save(); return render(); }
     if (cr && el.classList.contains('catTaxOut')) { cat(cr.dataset.cat).taxOut = el.value; save(); return; }
     if (cr && el.classList.contains('catTaxIn')) { cat(cr.dataset.cat).taxIn = el.value; save(); return; }
     if (el.id === 'caPersonal') { S.settings.caIncludePersonal = el.checked; save(); return render(); }
@@ -3321,7 +3361,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1833';
+window.APP_VERSION = '2026.11.30-2206';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
