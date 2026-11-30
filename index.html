@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1811';</script>
+<script>window.APP_VERSION = '2026.11.30-1833';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -1024,6 +1024,42 @@ else if (typeof exports === 'object')
       if (N.cells.filter(c => parseAmount(c.text)).length >= 2 && N.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text))) { L.summary = N.summary = true; }
     }
 
+    // Rows built AROUND their date (Dhanlaxmi): description above and below the date line, the amount on a line just
+    // above it and the balance just below. If most dated lines carry no amount, each date gathers the lines nearest to it.
+    {
+      const dated = allLines.filter(l => !l.summary && matchDateLoose(l.cells[0].text));
+      const bare = dated.filter(l => !l.cells.slice(1).some(c => parseAmount(c.text)));
+      // the sign of this layout: a figure printed almost on top of the date line (closer than half a line),
+      // which never happens where the amount is on a line of its own (HSBC)
+      const overlaps = bare.filter(d => allLines.some(l => l !== d && l.page === d.page && Math.abs(l.y - d.y) <= Math.max(4, (d.h || 8) * 0.6) && l.cells.some(c => parseAmount(c.text)))).length;
+      if (dated.length >= 3 && bare.length / dated.length >= 0.6 && overlaps / bare.length >= 0.6) {
+        const gaps = [];
+        for (let i = 1; i < dated.length; i++) if (dated[i].page === dated[i - 1].page) gaps.push(dated[i - 1].y - dated[i].y);
+        gaps.sort((a, b) => a - b);
+        const half = (gaps.length ? gaps[gaps.length >> 1] : 40) / 2;
+        const groups = new Map(dated.map(d => [d, []]));
+        for (const l of allLines) {
+          if (l.summary || groups.has(l) || findHeader(l) || /page\s+\d|closing\s+balance\s+\w|^\*/i.test(l.text)) continue;
+          let best = null, bd = 1e9;
+          for (const d of dated) if (d.page === l.page && Math.abs(d.y - l.y) < bd) { bd = Math.abs(d.y - l.y); best = d; }
+          if (best && bd < half * 0.95) groups.get(best).push(l);
+        }
+        for (const [d, ls] of groups) {
+          if (!ls.length || d.cells.slice(1).some(c => parseAmount(c.text))) continue;
+          const descX = Math.min(...[d, ...ls].flatMap(l => l.cells.filter(c => !matchDateLoose(c.text) && !parseAmount(c.text) && /[A-Za-z]/.test(c.text)).map(c => c.x)).concat([1e9]));
+          const amts = ls.flatMap(l => l.cells.filter(c => parseAmount(c.text)));
+          if (!amts.length) continue;
+          // description pieces top to bottom (the date line's own piece in its place)
+          const pieces = [d, ...ls].sort((a, b) => b.y - a.y).flatMap(l => l.cells.filter(c => !parseAmount(c.text) && c.x >= descX - 5 && c.x < descX + 260 && !(l === d && matchDateLoose(c.text))));
+          const keep = d.cells.filter(c => !pieces.includes(c));
+          const desc = { text: pieces.map(c => c.text).reduce((a, t) => !a ? t : /[.\/@\-_]$/.test(a) ? a + t : a + ' ' + t, '').replace(/\s+/g, ' '), x: descX, w: 200 };
+          amts.sort((a, b) => (a.isBal ? 1 : 0) - (b.isBal ? 1 : 0) || (/(cr|dr)\s*$/i.test(b.text) ? 1 : 0) - (/(cr|dr)\s*$/i.test(a.text) ? 1 : 0));
+          d.cells = [keep[0], desc, ...keep.slice(1).filter(c => !/^\d{1,2}$/.test(c.text)), ...amts.map((c, k) => ({ ...c, x: 2000 + k * 100 }))];
+          d.text = d.cells.map(c => c.text).join(' ');
+          for (const l of ls) l.merged = true;
+        }
+      }
+    }
     // Infer statement year for dates printed without a year.
     let maxFull = null;
     for (const l of allLines) {
@@ -1233,7 +1269,7 @@ else if (typeof exports === 'object')
     // ("Cashback_Reversal", "ADJ_10% Swiggy CashBack" are charges there)
     if (isCard && plusRows >= 2) for (const t of txns) if (t.how === 'words') { t.dir = 'debit'; t.how = 'default'; }
     if (!isCard || txns.length === 0) {
-      const b = blockParse(allLines.filter(l => !l.summary));
+      const b = blockParse(allLines.filter(l => !l.summary && !(l.merged && !isCard)));
       if (b.txns.length > txns.length) {
         txns = b.txns.map(t => {
           let y = t.dm.y, mo = t.dm.m, d = t.dm.d;
@@ -1400,8 +1436,30 @@ else if (typeof exports === 'object')
     const bals = isCard ? (cardCs && cardCs.opening != null && cardCs.closing != null ? { opening: cardCs.opening, closing: cardCs.closing } : null) : findBalances(allLines, isCard, opening, foundSums);
     let hdrFound = null; for (const L of allLines) { const hh = findHeader(L); if (hh) { hdrFound = hh; break; } }
     const diagInfo = { header: hdrFound ? ['debit', 'credit', 'balance'].filter(k => hdrFound[k]).join('+') + (hdrFound.balance ? '' : ' (balance by position)') : 'none', opening, mode: txns.length && txns[0].how && /block|frombal/.test(txns[0].how) ? 'block' : 'rows' };
+    // the statement's own period ("Billing Period 15 Aug, 2026 - 14 Sep, 2026", "From : 01/04/2026 To : 30/11/2026")
+    let period = null;
+    {
+      const RD = /(\d{1,2})[\/\-\. ](\d{1,2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\/\-\. ,]*(\d{4}|\d{2})(?!\d)/ig;
+      const tds = txns.map(t => t.date).sort();
+      for (let i = 0; i < allLines.length && !period; i++) {
+        const L = allLines[i];
+        if (!/period|from|between|billing|statement\s+(for|of)/i.test(L.text)) continue;
+        const txt = L.text + ' ' + (allLines[i + 1] && allLines[i + 1].page === L.page && L.y - allLines[i + 1].y < 14 ? allLines[i + 1].text : '');
+        const ds = []; let m; RD.lastIndex = 0;
+        while ((m = RD.exec(txt))) {
+          const mo = /\d/.test(m[2]) ? +m[2] : MONTHS[m[2].toLowerCase()]; let y = +m[3]; if (m[3].length === 2) y += 2000;
+          if (validDate(y, mo, +m[1])) ds.push(iso(y, mo, +m[1]));
+        }
+        if (ds.length < 2 || ds[0] >= ds[1]) continue;
+        const days = (Date.parse(ds[1]) - Date.parse(ds[0])) / 864e5;
+        if (days < 6 || days > 400) continue;
+        // the transactions should fall inside it (a few days' slack)
+        if (tds.length && (Date.parse(tds[0]) < Date.parse(ds[0]) - 5 * 864e5 || Date.parse(tds[tds.length - 1]) > Date.parse(ds[1]) + 5 * 864e5)) continue;
+        period = { from: ds[0], to: ds[1] };
+      }
+    }
     return {
-      diag: diagInfo,
+      diag: diagInfo, period,
       totals: tot || bals ? Object.assign({}, tot || {}, bals ? { opening: bals.opening, closing: bals.closing, card: isCard } : {}) : null,
       txns: txns.map(t => ({ date: t.date, desc: t.desc, amount: Math.round(t.amount * 100) / 100, dir: t.dir, balance: t.balance, unsure: /guess|default/.test(t.how) && !(isCard && t.how === 'default'), mismatch: !!t.mismatch, fromBal: t.how === 'frombal', balFix: !!(t.balFix || t.rupeeFix), readAs: t.readAs, readAsText: t.readAsText, dateGuess: !!t.dateGuess, how: t.how })),
       warnings, opening, lines: allLines
@@ -1435,6 +1493,7 @@ else if (typeof exports === 'object')
     ['inv_redeem', 'Investments sold / redeemed (proceeds)', 'income', 'Capital gains', 'This is sale money, not profit. Your CA computes gains from the capital-gains statement (broker / CAMS / KFintech).'],
     ['other_inc', 'Other income', 'income', 'Other sources', ''],
     ['not_income', 'Refunds & reimbursements (not income)', 'income', 'Not taxable', ''],
+    ['gift_rel', 'Money from spouse / relatives (exempt gifts)', 'income', 'Not taxable', 'Not income: money from a spouse, parent or other relative is an exempt gift. Listed so your CA can see where large deposits came from. Interest earned on money your spouse put in may be taxed in her hands (clubbing) — your CA will decide.'],
     ['pe_equip', 'Medical equipment & instruments', 'expense', 'Professional expenses', ''],
     ['pe_cme', 'CME, conferences, journals & books', 'expense', 'Professional expenses', ''],
     ['pe_member', 'Registration, memberships & licences', 'expense', 'Professional expenses', ''],
@@ -1479,7 +1538,7 @@ else if (typeof exports === 'object')
     ['salary', 'Professional Fees / Salary', 'income', 'prof', 'prof'], ['rentinc', 'Rent Received', 'income', 'rent_in', 'rent_in'],
     ['interest', 'Interest – Savings', 'income', 'int_sb', 'int_sb'], ['int_fd', 'Interest – FD / RD', 'income', 'int_fd', 'int_fd'],
     ['dividend', 'Dividends', 'income', 'div', 'div'],
-    ['refund', 'Refunds & Cashback', 'income', 'not_income', 'not_income'], ['otherinc', 'Other Income', 'income', 'other_inc', 'other_inc'],
+    ['refund', 'Refunds & Cashback', 'income', 'not_income', 'not_income'], ['spouse', 'Spouse (joint account share)', 'transfer', 'personal', 'gift_rel'], ['otherinc', 'Other Income', 'income', 'other_inc', 'other_inc'],
     ['ccpay', 'Credit Card Payment', 'transfer', 'ignore', 'ignore'], ['self', 'Self Transfer', 'transfer', 'ignore', 'ignore'],
     ['mf', 'Mutual Funds', 'investment', 'inv_buy', 'inv_redeem'], ['stocks', 'Stocks', 'investment', 'inv_buy', 'inv_redeem'],
     ['ppf', 'PPF / EPF', 'investment', 'd_80c', 'inv_redeem'], ['nps', 'NPS', 'investment', 'd_nps', 'inv_redeem'],
@@ -2072,10 +2131,23 @@ else if (typeof exports === 'object')
         <input type="file" id="recheckFile" accept="application/pdf,.pdf" hidden></section>` : ''}`;
   }
   function impMonth(im) {
-    const d = im.to || im.from || (im.at || '').slice(0, 10);
+    const d = (im.period && im.period.to) || im.to || im.from || (im.at || '').slice(0, 10);
     if (!d) return 'Unknown month';
     const [y, m] = d.split('-').map(Number);
     return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1] + ' ' + y;
+  }
+  const shortDate = d => { const [y, m, dd] = d.split('-').map(Number); return `${dd}/${m}/${String(y).slice(2)}`; };
+  /** The stretches of time an account's imports cover: back-to-back statements join; a gap of over a week splits. */
+  function coverage(list) {
+    const spans = list.map(im => im.period || (im.from ? { from: im.from, to: im.to } : null)).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from));
+    if (!spans.length) return `${list.length} import${list.length > 1 ? 's' : ''}`;
+    const out = [];
+    for (const sp of spans) {
+      const last = out[out.length - 1];
+      if (last && Date.parse(sp.from) - Date.parse(last.to) <= 8 * 864e5) { if (sp.to > last.to) last.to = sp.to; }
+      else out.push({ ...sp });
+    }
+    return out.map(r => `${shortDate(r.from)} to ${shortDate(r.to)}`).join(', ');
   }
   function pastImportsHtml() {
     const order = S.accounts.map(a => a.id);
@@ -2086,9 +2158,9 @@ else if (typeof exports === 'object')
       const list = groups[id].slice().sort((a, b) => (b.to || b.at || '').localeCompare(a.to || a.at || ''));
       const rows = list.map(im => { const chk = importCheck(im); return { im, chk, bad: /⚠|No safety check/.test(chk) }; });
       const bad = rows.filter(r => r.bad).length;
-      return `<details class="impGroup" ${openImpGroups.has(id) ? 'open' : ''} data-acct="${id}"><summary><b>${h((acct(id) || {}).name || 'Deleted account')}</b> <span class="muted small">· ${list.length} statement${list.length > 1 ? 's' : ''}${list[0].to ? ' · latest ' + impMonth(list[0]) : ''}</span>${bad ? ` <span class="pill warnpill">⚠ ${bad} to check</span>` : ''}</summary>
+      return `<details class="impGroup" ${openImpGroups.has(id) ? 'open' : ''} data-acct="${id}"><summary><b>${h((acct(id) || {}).name || 'Deleted account')}</b> <span class="muted small">· ${coverage(list)}</span>${bad ? ` <span class="pill warnpill">⚠ ${bad} to check</span>` : ''}</summary>
         ${rows.map(({ im, chk }) => `<div class="imp" data-imp="${im.id}">
-        <div><b>${impMonth(im)}</b> <span class="muted small">${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) : ''}</span><div class="muted small">${h(im.file)} · ${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
+        <div><b>${impMonth(im)}</b> <span class="muted small">${im.period ? fmtDate(im.period.from) + ' – ' + fmtDate(im.period.to) : im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) : ''}</span><div class="muted small">${h(im.file)} · ${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
           <div class="small">${chk}</div></div>
         <div class="impBtns"><button class="recheckImp" title="Pick the same PDF again to re-read its totals. Nothing is changed or undone.">Re-check</button><button class="undoImp">Undo</button></div></div>`).join('')}</details>`;
     }).join('');
@@ -2606,7 +2678,7 @@ else if (typeof exports === 'object')
     if (pages.gapFilled) r.warnings.unshift(`The scan missed ${pages.gapFilled} amount${pages.gapFilled > 1 ? 's' : ''} on dated rows; the app re-read ${pages.gapFilled > 1 ? 'them' : 'it'} from the amount column. The safety check below confirms whether ${pages.gapFilled > 1 ? 'they are' : 'it is'} right.`);
     if (pages.rupeeCut) r.warnings.unshift(`Ignored the ₹ symbol in front of ${pages.rupeeCut} amount${pages.rupeeCut > 1 ? 's' : ''}.`);
     if (pages.ocr) r.warnings.unshift(pages.ocrReason && pages.ocrReason !== 'notext' ? 'The text stored inside this PDF wasn\'t usable, so the pages were read as images (text recognition). Check the totals before importing.' : 'This statement is an image, so it was read with text recognition. Check the totals before importing.');
-    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals, pdiag: r.diag };
+    return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals, pdiag: r.diag, period: r.period };
   }
   const dupKey = t => `${t.date}|${t.amount.toFixed(2)}|${t.dir}|${t.desc.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 40)}`;
 
@@ -2636,7 +2708,7 @@ else if (typeof exports === 'object')
   function commitPending(i) {
     const p = pending[i];
     const sumDup = dir => p.rows.filter(r => !r.include && r.dup && r.dir === dir).reduce((s2, r) => s2 + r.amount, 0);
-    const imp = { id: uid(), accountId: p.accountId, file: p.file, at: new Date().toISOString(), count: 0, ocr: !!p.ocr, totals: p.totals || null, checked: true,
+    const imp = { id: uid(), accountId: p.accountId, file: p.file, at: new Date().toISOString(), count: 0, ocr: !!p.ocr, totals: p.totals || null, checked: true, period: p.period || null,
       skippedOut: Math.round(sumDup('debit') * 100) / 100, skippedIn: Math.round(sumDup('credit') * 100) / 100, unticked: p.rows.filter(r => !r.include && !r.dup).length };
     let seq = S.txns.length;
     const added = [];
@@ -3249,7 +3321,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1811';
+window.APP_VERSION = '2026.11.30-1833';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
