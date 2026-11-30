@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1532';</script>
+<script>window.APP_VERSION = '2026.11.30-1543';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -587,6 +587,13 @@ else if (typeof exports === 'object')
     if (dm) return dm;
     const withYear = /^(\S+)/.exec(text);
     if (withYear && DATEISH.test(withYear[1])) { const r = repairDate(withYear[1]); if (r) return { ...r, len: withYear[1].length }; }
+    // day digits the scan turned into look-alike letters: "1lNOV", "O5OCT", "2SNOV"
+    const dd = /^([0-9OoIl|S]{1,2})([A-Za-z0-9]{3})(?=\s|$)/.exec(text);
+    if (dd && /\d/.test(dd[1]) && /[^0-9]/.test(dd[1])) {
+      const day = +dd[1].replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/S/g, '5');
+      const mo2 = MONTHS[dd[2].toLowerCase().split('').map(c => OCR_CH[c] || c).join('')];
+      if (mo2 && day >= 1 && day <= 31) return { y: null, m: mo2, d: day, len: dd[0].length, hasYear: false, repaired: true };
+    }
     const m = /^(\d{1,2})(\S{3})(?=\s|$)/.exec(text);
     if (!m || !/[A-Za-z]/.test(m[2])) return null;
     const fixed = m[2].toLowerCase().split('').map(c => OCR_CH[c] || c).join('');
@@ -1013,7 +1020,7 @@ else if (typeof exports === 'object')
       const best = Object.entries(edges).sort((a, b) => b[1] - a[1])[0];
       if (best && best[1] >= 3) amtCol = +best[0] * 6;
     }
-    let repairedDates = 0, noDecRows = 0;
+    let repairedDates = 0, noDecRows = 0, undated = 0;
 
     for (const line of allLines) {
       if (line.merged) continue;
@@ -1029,6 +1036,25 @@ else if (typeof exports === 'object')
           if (amts.length) opening = amts[amts.length - 1].value;
           else if (/^\s*opening\s+balance\s*$/i.test(line.text) && opening == null && !txns.length) opening = 0;
           else { const m = /([\d,]+\.\d{2})/.exec(line.text); if (m) opening = parseFloat(m[1].replace(/,/g, '')); }
+        }
+        // card statements: a row whose date the scan couldn't read at all, but with a description and an amount
+        // in the amount column, right below other transactions -> keep it, with the date of the row above
+        if (isCard && amtCol != null && txns.length && !line.merged) {
+          const prev = txns[txns.length - 1];
+          const a = line.cells.map(c => ({ c, a: parseAmount(c.text) })).filter(z => z.a && Math.abs(z.c.x + z.c.w - amtCol) < 30).pop();
+          // anything in the date column is the unreadable date (it may be glued to the description: "~~: UBER INDIA")
+          const descCells = a && prev.descX != null ? line.cells.filter(c => c.x < a.c.x && !parseAmount(c.text) && c.x + c.w > prev.descX - 15)
+            .map(c => c.x >= prev.descX - 15 ? c : { ...c, text: c.text.replace(/^\S+\s+/, ''), x: prev.descX }).filter(c => c.text) : [];
+          const dtext = descCells.map(c => c.text).join(' ').trim();
+          if (a && prev.page === line.page && prev.lineY != null && prev.lineY - line.y > 0 && (prev.lineY - line.y <= 60 || allLines.some(o => o.page === line.page && o.y < line.y && line.y - o.y <= 60 && matchDateLoose(o.cells[0].text))) && descCells.length &&
+              prev.descX != null && Math.abs(descCells[0].x - prev.descX) <= 15 && (dtext.match(/[a-z]/gi) || []).length >= 3 &&
+              !RE_SKIP.test(dtext) && !RE_OPENING.test(line.text) && !/\bbalance\b(?!\s+transfer)|outstanding|total|minimum|limit|due/i.test(dtext)) {
+            const aa = a.a;
+            let dir = (aa.suffix === 'cr' || aa.negative) ? 'credit' : 'debit', how = aa.suffix ? 'suffix' : 'default';
+            if (!aa.suffix && !aa.negative && RE_CREDIT_WORDS.test(dtext)) { dir = 'credit'; how = 'words'; }
+            cur = { date: prev.date, desc: dtext, amount: aa.value, dir, balance: null, how, descX: prev.descX, cont: 0, page: line.page, rawAmt: a.c.text, dateGuess: true, lineY: line.y };
+            txns.push(cur); undated++; lastLine = line; continue;
+          }
         }
         // continuation of the previous narration
         if (cur && lastLine && line.page === lastLine.page) {
@@ -1144,7 +1170,7 @@ else if (typeof exports === 'object')
         } else y = new Date().getFullYear();
       }
       if (dm.repaired) repairedDates++;
-      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt };
+      cur = { date: iso(y, mo, d), desc: desc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt, lineY: line.y };
       txns.push(cur);
       lastLine = line;
     }
@@ -1213,6 +1239,7 @@ else if (typeof exports === 'object')
       if (mm) warnings.push(`${mm} row(s) don't add up with the running balance — the amount may have been misread. They're marked "check amount".`);
     }
     if (!isCard && txns.length >= 3 && txns.every(t => t.balance == null)) warnings.push('No running balance was found, so this may be a credit card statement. If so, click "read as credit card instead" above (and set the account type to Credit card in Settings).');
+    if (undated) warnings.push(`${undated} row(s) had a date the scan couldn't read; they were given the date of the row above and are marked "check date".`);
     if (repairedDates) warnings.push(`${repairedDates} date(s) were misread by the scan (e.g. "090CT") and were repaired.`);
     // Compare with the statement's own totals; fix amounts that lost their decimal point if that makes them agree
     const totals = findTotals(allLines);
@@ -1975,6 +2002,7 @@ else if (typeof exports === 'object')
           <select id="newAcctType"><option value="bank">Bank account</option><option value="card">Credit card</option></select>
           <button id="newAcctBtn">Add account</button>
         </div>
+        ${importAcct && acct(importAcct) ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="dropFirst" ${acct(importAcct).dropFirst ? 'checked' : ''}> This account's statements print <b>₹ before every amount</b>: ignore the first symbol of each amount <span class="muted">(for scanned statements where ₹ gets read as 3, %, ¥…)</span></label>` : ''}
         <h3>2 · Add the PDF</h3>
         <label id="drop" class="drop ${importAcct ? '' : 'disabled'}"><input type="file" id="file" accept="application/pdf,.pdf" multiple ${importAcct ? '' : 'disabled'}>
           <b>Drop PDF statements here</b> or click to choose<br><span class="muted small">Read on this computer only · password-protected PDFs are fine</span></label>
@@ -2167,7 +2195,7 @@ else if (typeof exports === 'object')
   }
   const AMOUNT_WORD = /^([+\-−]?)(\S{0,3}?)(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+\.\d{1,2}|\d{3,7})(\D{0,4})$/;
   /** Render each page as an image and read the words back with their positions. */
-  async function ocrPages(doc, name, acctType) {
+  async function ocrPages(doc, name, acctType, dropFirst) {
     toast(`${name} is an image-only PDF — reading it with text recognition (stays on this device)…`);
     await ocrInit();
     const S = 3, pages = [], read = [];
@@ -2206,6 +2234,7 @@ else if (typeof exports === 'object')
           } else if (w.text.length <= 2 && ln.words[k + 1] && AMOUNT_WORD.test(ln.words[k + 1].text) && ln.words[k + 1].left - (w.left + w.width) <= w.height * 0.8) {
             const segs = glyphSegs(cv, w); const mj = segs && segs.filter(z => z.major);
             if (mj && mj.length === 1) w.lone = mj[0];   // maybe the symbol, read as a separate little word
+            if (!/^[+\-−]$/.test(w.text)) w.loneAny = true;
           }
         });
       } catch (e) { console.warn('currency symbol step skipped', e); }
@@ -2214,11 +2243,28 @@ else if (typeof exports === 'object')
     }
     // learn the currency symbol's shape from the whole statement
     let cur$ = null, thr$ = 0.8, cut$ = 0, filled$ = 0;
-    try { const L = learnCurrencyGlyph(samples); if (L) { cur$ = L.template; thr$ = L.thr; } } catch (e) { }
+    if (!dropFirst) try { const L = learnCurrencyGlyph(samples); if (L) { cur$ = L.template; thr$ = L.thr; } } catch (e) { }
     // pass 2: cut the symbol off, re-read each amount zoomed in as digits only, and build the text items
     for (let i = 1; i <= doc.numPages; i++) {
       const { lines, vp } = read[i - 1];
-      if (cur$) {
+      if (dropFirst) {
+        // the account says every amount starts with ₹: drop the first symbol of every amount
+        for (const ln of Object.values(lines)) {
+          const ws = ln.words, drop = new Set();
+          ws.forEach((w, k) => {
+            if (w.loneAny) { drop.add(w); return; }                 // the ₹ came out as its own little word
+            const a = w.g; if (!a) return;
+            if (/^(19|20)\d{2}$/.test(w.text) || /^\d{1,2}:\d{2}/.test(w.text)) return;   // a year or a time, not money
+            if (k > 0 && drop.has(ws[k - 1])) return;               // its ₹ was that little word: nothing to cut
+            const core = a.m[3], nd = (core.match(/\d/g) || []).length;
+            w.sign = a.m[1]; w.post = a.m[4]; w.nd = nd;
+            w.fallback = w.text = a.m[1] + (a.m[2] ? core : core.replace(/^\d,?/, '')) + a.m[4];
+            const cutX = a.lead.x0 + a.lead.b + 1;
+            w.width = w.left + w.width - cutX; w.left = cutX; w.cut = true; cut$++;
+          });
+          cut$ += drop.size; ln.words = ws.filter(w => !drop.has(w));
+        }
+      } else if (cur$) {
         for (const ln of Object.values(lines)) {
           for (const w of ln.words) {
             const a = w.g; if (!a) continue;
@@ -2247,11 +2293,11 @@ else if (typeof exports === 'object')
           const colR = Math.max(...col.map(w => w.left + w.width)), colL = Math.min(...col.map(w => w.left)) - 10;
           const todo = [];
           for (const ln of LN) {
-            const ws = ln.words; if (ws.length < 2 || !DATEW.test(ws[0].text.replace(/\]$/, ''))) continue;
+            const ws = ln.words; if (!ws.length || !DATEW.test(ws[0].text.replace(/\]$/, ''))) continue;
             const cy = ln.top + ln.height / 2;   // the scan may split one row into pieces: look at everything at this height
             const rowW = LN.flatMap(l2 => l2.words).filter(w => Math.abs(w.top + w.height / 2 - cy) < ln.height * 0.6);
             const inCol = rowW.filter(w => w.left < colR + 45 && w.left + w.width > colL);
-            if (inCol.some(w => AMT.test(w.text) || /\d[\d,]*\.\d{2}/.test(w.text))) continue;
+            if (inCol.some(w => AMT.test(w.text) || /\d[\d,]*\.\d{2}/.test(w.text) || /^[+]?\d[\d,]{2,}$/.test(w.text))) continue;   // already has an amount (perhaps without its point)
             todo.push({ ln, inCol });
           }
           if (todo.length && todo.length <= 25) {
@@ -2267,10 +2313,20 @@ else if (typeof exports === 'object')
             const { texts } = await ocrCall({ type: 'digits', images: imgs, whitelist: '0123456789,.CRDr' }, imgs.map(x => x.buffer));
             todo.forEach((t, k) => {
               if (window.__gapDbg) window.__gapDbg.push({ line: t.ln.words.map(w => w.text).join(' | '), got: texts[k] });
-              const m = /(\d{1,3}(?:,\d{2,3})*\.\d{2})(cr|dr)?/i.exec((texts[k] || '').replace(/\s+/g, ''));
-              if (!m) return;
+              const raw = (texts[k] || '').replace(/\s+/g, '');
+              let num = null, suf = null;
+              const m = /(\d{1,3}(?:,\d{2,3})*\.\d{2})(cr|dr)?/i.exec(raw);
+              if (m) { num = m[1]; suf = m[2]; }
+              else {   // point lost: amounts in this column always carry paise, so the last two digits are paise
+                const m2 = /^(\d[\d,]*?)[.,]?(\d{2})(cr|dr|c|r)?$/i.exec(raw.replace(/[^0-9.,CRDcrd]/g, ''));
+                if (m2 && m2[1].replace(/,/g, '').length <= 7) { num = (+m2[1].replace(/,/g, '')).toLocaleString('en-IN') + '.' + m2[2]; suf = m2[3] && /^c/i.test(m2[3]) ? 'CR' : null; }
+              }
+              if (!num) return;
+              // the scan's own (garbled) text may still show the CR/DR
+              const orig = t.inCol.map(w => w.text).join(' ');
+              if (!suf && /(c|o|0|g|\()\s?[rk]\)?$/i.test(orig)) suf = 'CR';
               for (const l2 of LN) l2.words = l2.words.filter(w => !t.inCol.includes(w));
-              t.ln.words.push({ ...t.box, text: m[1] + (m[2] ? ' ' + m[2].toUpperCase() : ''), filled: true });
+              t.ln.words.push({ ...t.box, text: num + (suf ? ' ' + suf.toUpperCase() : ''), filled: true });
               t.ln.words.sort((a, b) => a.left - b.left); filled$++;
             });
           }
@@ -2375,7 +2431,7 @@ else if (typeof exports === 'object')
   }
 
   /** Read a PDF's text. Falls back to text recognition when the PDF has no text, garbled text, or text the reader can't use. */
-  async function readPdf(file, type, batch) {
+  async function readPdf(file, type, batch, account) {
     const data = new Uint8Array(await file.arrayBuffer());
     const task = pdfjsLib.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, stopAtErrors: false });
     let triedBatch = false, lastPw = null;
@@ -2404,7 +2460,7 @@ else if (typeof exports === 'object')
       if (!reason || !doc.numPages) return pages;
       try {
         if (reason !== 'notext') toast(`${file.name}: the text inside this PDF isn't usable${reason === 'garbled' ? ' (unusual font encoding)' : ''} — reading the pages as images instead…`);
-        const op = await ocrPages(doc, file.name, type); op.ocr = true; op.ocrReason = reason;
+        const op = await ocrPages(doc, file.name, type, !!(account && account.dropFirst)); op.ocr = true; op.ocrReason = reason;
         if (reason === 'nothing' && !parseStatement(op, { accountType: type }).txns.length) return pages;   // images didn't help either
         return op;
       } catch (e) { console.error(e); toast(`Text recognition failed: ${e.message}`, { error: true }); return pages; }
@@ -2435,7 +2491,7 @@ else if (typeof exports === 'object')
       return row;
     });
     if (pages.gapFilled) r.warnings.unshift(`The scan missed ${pages.gapFilled} amount${pages.gapFilled > 1 ? 's' : ''} on dated rows; the app re-read ${pages.gapFilled > 1 ? 'them' : 'it'} from the amount column. The safety check below confirms whether ${pages.gapFilled > 1 ? 'they are' : 'it is'} right.`);
-    if (pages.rupeeCut) r.warnings.unshift(`This statement prints ₹ before every amount. The app learned the symbol's shape from this statement and ignored it in ${pages.rupeeCut} amount${pages.rupeeCut > 1 ? 's' : ''}.`);
+    if (pages.rupeeCut) r.warnings.unshift(`Ignored the ₹ symbol in front of ${pages.rupeeCut} amount${pages.rupeeCut > 1 ? 's' : ''}.`);
     if (pages.ocr) r.warnings.unshift(pages.ocrReason && pages.ocrReason !== 'notext' ? 'The text stored inside this PDF wasn\'t usable, so the pages were read as images (text recognition). Check the totals before importing.' : 'This statement is an image, so it was read with text recognition. Check the totals before importing.');
     return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals, pdiag: r.diag };
   }
@@ -2450,7 +2506,7 @@ else if (typeof exports === 'object')
       toast(`Reading ${f.name}…`);
       importErrors = importErrors.filter(x => x.file !== f.name);
       try {
-        const pages = await readPdf(f, a.type === 'card' ? 'card' : 'bank', batch);
+        const pages = await readPdf(f, a.type === 'card' ? 'card' : 'bank', batch, a);
         pending.push(buildPending(f.name, pages, a.id, a.type === 'card' ? 'card' : 'bank'));
         $('#toast').classList.add('hidden');
         render();
@@ -2879,7 +2935,7 @@ else if (typeof exports === 'object')
       if (!f || !im) return;
       const a = acct(im.accountId);
       toast(`Reading ${f.name}…`);
-      readPdf(f, a && a.type === 'card' ? 'card' : 'bank').then(pages => {
+      readPdf(f, a && a.type === 'card' ? 'card' : 'bank', null, a).then(pages => {
         const r = parseStatement(pages, { accountType: a && a.type === 'card' ? 'card' : 'bank' });
         im.totals = r.totals || null; im.checked = true; im.ocr = !!pages.ocr;
         if (f.name !== im.file) im.recheckedWith = f.name;
@@ -2890,6 +2946,7 @@ else if (typeof exports === 'object')
       return;
     }
     if (el.id === 'impAcct') { importAcct = el.value; return render(); }
+    if (el.id === 'dropFirst') { const a = acct(importAcct); if (a) { a.dropFirst = el.checked; save(); toast(el.checked ? `${a.name}: the first symbol of every amount will be ignored.` : `${a.name}: amounts read as printed.`); } return; }
     if (el.id === 'rfMonth') { RF.month = el.value; return render(); }
     if (el.id === 'rfAcct') { RF.acct = el.value; return render(); }
     if (el.classList.contains('oneNote')) { const t = txById(el.closest('tr[data-id]').dataset.id); t.note = el.value.trim(); save(); return toast('Note saved.'); }
@@ -3079,7 +3136,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1532';
+window.APP_VERSION = '2026.11.30-1543';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
