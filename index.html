@@ -118,6 +118,11 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 
 .imp { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); word-break:break-word; }
 .imp:last-child { border-bottom:0; }
+.impGroup { border:1px solid var(--line); border-radius:10px; padding:6px 10px; margin:8px 0; }
+.impGroup summary { cursor:pointer; padding:6px 0; list-style-position:inside; }
+.impGroup[open] summary { border-bottom:1px solid var(--line); }
+.warnpill { background:#fff3cd; color:#7a5b00; border-radius:10px; padding:1px 8px; font-size:12px; }
+@media (prefers-color-scheme: dark) { .warnpill { background:#4a3b00; color:#ffe08a; } }
 .appver { text-align:center; color:var(--text2); font-size:12px; margin:22px 0 8px; } .appver button { font-size:12px; min-height:0; padding:2px 6px; color:var(--text2); }
 .cag { border-top:1px solid var(--line); padding:8px 0; } .cag:first-of-type { border-top:0; }
 .cagh { display:flex; align-items:center; gap:10px; } .cagh .caToggle { text-decoration:none; color:var(--text); font-weight:550; text-align:left; } .cagh .muted { margin-left:auto; white-space:nowrap; } .cagh b { white-space:nowrap; } .cagh b { min-width:110px; }
@@ -182,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-0244';</script>
+<script>window.APP_VERSION = '2026.11.30-1504';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -527,7 +532,7 @@ else if (typeof exports === 'object')
   const RE_NUMDATE = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?=[\s\]\[|)}.,;:]|$)/;
   const RE_ISODATE = /^(\d{4})-(\d{2})-(\d{2})(?=[\s\]\[|)}.,;:]|$)/;
   const RE_TXTDATE = /^(\d{1,2})[\s\-\/]?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s\-\/,']*(\d{4}|\d{2})?(?=[\s\]\[|)}.,;:]|$)/i;
-  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:(\+)|(-|−))?\s*(?:₹|rs\.?|inr)?\s*(?:(\+)|(-|−))?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
+  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:(\+)|(-|−))?\s*(?:₹|`|rs\.?|inr)?\s*(?:(\+)|(-|−))?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
   const RE_SUFFIX = /^\(?(cr|dr|c|d|c\s?r|d\s?r|gr|cy|ct)\)?[.,']?$/i;
   const normSuffix = t => { const x = t.replace(/[^a-z]/gi, '').toLowerCase(); return /^(cr|c|gr|cy|ct)$/.test(x) ? 'cr' : /^(dr|d)$/.test(x) ? 'dr' : null; };
   const RE_CREDIT_WORDS = /\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|CASH BACK|PAYMENT RECEIVED|THANK YOU|CREDIT ADJ\w*|WAIVER|WAIVED|CREDIT VOUCHER|CHARGEBACK)\b/i;
@@ -595,7 +600,7 @@ else if (typeof exports === 'object')
     const m = RE_AMOUNT.exec(text.trim());
     if (!m) {
       // whole number with an explicit Cr/Dr, e.g. "150 CR" (the decimal point may have been lost in a scan)
-      const n = /^(?:₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)\s*\(?(cr|dr|c\s?r|d\s?r)\)?[.,']?$/i.exec(text.trim());
+      const n = /^(?:₹|`|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)\s*\(?(cr|dr|c\s?r|d\s?r)\)?[.,']?$/i.exec(text.trim());
       if (!n) return null;
       return { value: parseFloat(n[1].replace(/,/g, '')), suffix: normSuffix(n[2]), negative: false, noDec: true };
     }
@@ -825,6 +830,7 @@ else if (typeof exports === 'object')
     // lines only a few points apart belong to the same row (scans often split them)
     const allLines = [];
     for (const l of rawLines) {
+      if (l.cells.every(c => /^[=+\-−–×x*()\s]+$/.test(c.text))) continue;   // "=  +  +  −" between a summary's headings and its figures
       const prev = allLines[allLines.length - 1];
       const kind = line => { const n = line.cells.filter(c => parseAmount(c.text)).length; return n === 0 ? 'labels' : n === line.cells.length ? 'values' : 'mixed'; };
       if (prev && prev.page === l.page && prev.y - l.y <= 4.5 && kind(prev) === kind(l) && kind(l) !== 'mixed') {
@@ -888,6 +894,7 @@ else if (typeof exports === 'object')
     const EXAMPLE = /^\s*[a-h]\)\s|^\s*\(?[ivx]+\)\s|e\.g\.|example|illustrat|for instance|\bif you\b/i;
     for (const p of labelValuePairs(allLines)) {
       const l = p.label.replace(/\s+/g, ' ').trim();
+      if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b|\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}/i.test(l)) continue;   // dated item (worked examples, T&C), not a summary figure
       if (RE_PAIR_SKIP.test(l) || EXAMPLE.test(l)) continue;
       const c = { vals: candidates(p.a, p.raw, phantom), printed: p.a.value, l, page: p.page || 1 };
       const add = k => { if (slots[k].length < 3) slots[k].push(c); };
@@ -972,6 +979,17 @@ else if (typeof exports === 'object')
     let txns = [];
     let cur = null, lastLine = null;
 
+    // Side panels (charts, offers) can share a line with a transaction: if a cell sits exactly in this page's
+    // date column, drop whatever is printed to its left.
+    {
+      const colX = {};
+      for (const l of allLines) if (matchDateLoose(l.cells[0].text)) { const k = l.page + ':' + Math.round(l.cells[0].x / 4); colX[k] = (colX[k] || 0) + 1; }
+      for (const l of allLines) {
+        if (matchDateLoose(l.cells[0].text)) continue;
+        const i = l.cells.findIndex((c, j) => j > 0 && (colX[l.page + ':' + Math.round(c.x / 4)] || 0) >= 3 && matchDateLoose(c.text) && l.cells.slice(j + 1).some(z => parseAmount(z.text)));
+        if (i > 0) { l.cells = l.cells.slice(i); l.text = l.cells.map(c => c.text).join(' '); }
+      }
+    }
     // Card statements: join a date that the scan put on its own line with the amount line just below it.
     if (isCard) {
       for (let i = 0; i < allLines.length - 1; i++) {
@@ -1064,6 +1082,8 @@ else if (typeof exports === 'object')
         if (matchDate(c.text) && matchDate(c.text).len >= c.text.length - 1) continue; // value date column
         if (/^[|\]\[]*\s*\d{1,2}:\d{2}(:\d{2})?\s*[|\]\[]*$/.test(c.text) || /^[|\]\[°®©]+$/.test(c.text)) continue;   // time column / table borders
         if (descParts.length && /^[A-Z0-9]{10,}$/i.test(c.text) && (c.text.match(/\d/g) || []).length >= 8) continue; // ref/cheque no. column
+        if (/^\d{10,}$/.test(c.text)) continue;   // serial / reference number column before the description
+        if (isCard && descParts.length && /^[-−]?\d{1,5}$/.test(c.text) && c.x - (descCells[descCells.length - 1].x + descCells[descCells.length - 1].w) > 15 && cells.slice(i + 1).some(z => parseAmount(z.text))) continue;   // reward points column
         if (descX == null) descX = c.x;
         descParts.push(c.text); descCells.push(c);
       }
@@ -1938,6 +1958,8 @@ else if (typeof exports === 'object')
   let recheckId = null;
   let importErrors = [];
   let importAcct = null;
+  const openImpGroups = new Set();
+  document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('impGroup')) { if (d.open) openImpGroups.add(d.dataset.acct); else openImpGroups.delete(d.dataset.acct); } }, true);
   function renderImport() {
     if (!importAcct || !acct(importAcct)) importAcct = S.accounts[0] ? S.accounts[0].id : null;
     return `
@@ -1959,11 +1981,30 @@ else if (typeof exports === 'object')
       <div id="pending">${pending.map(renderPending).join('')}</div>
       ${S.imports.length ? `<section class="card"><h3>Past imports</h3>
         <p class="muted small">Each import is checked against the totals printed on the statement, using the transactions you have now. <b>Re-check</b> re-reads the totals from the PDF (pick the same file) without changing anything. If it still shows ⚠, use Undo and import the file again.</p>
-        ${S.imports.slice().reverse().map(im => `<div class="imp" data-imp="${im.id}">
-        <div><b>${h(im.file)}</b><div class="muted small">${h((acct(im.accountId) || {}).name || '?')} · ${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) + ' · ' : ''}${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
-          <div class="small">${importCheck(im)}</div></div>
-        <div class="impBtns"><button class="recheckImp" title="Pick the same PDF again to re-read its totals. Nothing is changed or undone.">Re-check</button><button class="undoImp">Undo</button></div></div>`).join('')}
+        ${pastImportsHtml()}
         <input type="file" id="recheckFile" accept="application/pdf,.pdf" hidden></section>` : ''}`;
+  }
+  function impMonth(im) {
+    const d = im.to || im.from || (im.at || '').slice(0, 10);
+    if (!d) return 'Unknown month';
+    const [y, m] = d.split('-').map(Number);
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1] + ' ' + y;
+  }
+  function pastImportsHtml() {
+    const order = S.accounts.map(a => a.id);
+    const groups = {};
+    for (const im of S.imports) (groups[im.accountId] = groups[im.accountId] || []).push(im);
+    const ids = Object.keys(groups).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999));
+    return ids.map(id => {
+      const list = groups[id].slice().sort((a, b) => (b.to || b.at || '').localeCompare(a.to || a.at || ''));
+      const rows = list.map(im => { const chk = importCheck(im); return { im, chk, bad: /⚠|No safety check/.test(chk) }; });
+      const bad = rows.filter(r => r.bad).length;
+      return `<details class="impGroup" ${openImpGroups.has(id) ? 'open' : ''} data-acct="${id}"><summary><b>${h((acct(id) || {}).name || 'Deleted account')}</b> <span class="muted small">· ${list.length} statement${list.length > 1 ? 's' : ''}${list[0].to ? ' · latest ' + impMonth(list[0]) : ''}</span>${bad ? ` <span class="pill warnpill">⚠ ${bad} to check</span>` : ''}</summary>
+        ${rows.map(({ im, chk }) => `<div class="imp" data-imp="${im.id}">
+        <div><b>${impMonth(im)}</b> <span class="muted small">${im.from ? fmtDate(im.from) + ' – ' + fmtDate(im.to) : ''}</span><div class="muted small">${h(im.file)} · ${im.count} transactions${im.ocr ? ' · read from images' : ''}</div>
+          <div class="small">${chk}</div></div>
+        <div class="impBtns"><button class="recheckImp" title="Pick the same PDF again to re-read its totals. Nothing is changed or undone.">Re-check</button><button class="undoImp">Undo</button></div></div>`).join('')}</details>`;
+    }).join('');
   }
   function renderPending(p, i) {
     const a = acct(p.accountId);
@@ -2884,7 +2925,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-0244';
+window.APP_VERSION = '2026.11.30-1504';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
