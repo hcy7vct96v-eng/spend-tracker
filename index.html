@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1504';</script>
+<script>window.APP_VERSION = '2026.11.30-1532';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -532,7 +532,7 @@ else if (typeof exports === 'object')
   const RE_NUMDATE = /^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?=[\s\]\[|)}.,;:]|$)/;
   const RE_ISODATE = /^(\d{4})-(\d{2})-(\d{2})(?=[\s\]\[|)}.,;:]|$)/;
   const RE_TXTDATE = /^(\d{1,2})[\s\-\/]?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*[\s\-\/,']*(\d{4}|\d{2})?(?=[\s\]\[|)}.,;:]|$)/i;
-  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:(\+)|(-|−))?\s*(?:₹|`|rs\.?|inr)?\s*(?:(\+)|(-|−))?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
+  const RE_AMOUNT = /^(?:(cr|dr)\.?\s+)?(?:(\+)|(-|−))?\s*(?:₹|`|¥|rs\.?|inr)?\s*(?:(\+)|(-|−))?\s*(\()?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{1,2})\s*(\))?\s*(\(?(?:cr|dr|c|d|c\s?r|gr)\)?[.,']?)?$/i;
   const RE_SUFFIX = /^\(?(cr|dr|c|d|c\s?r|d\s?r|gr|cy|ct)\)?[.,']?$/i;
   const normSuffix = t => { const x = t.replace(/[^a-z]/gi, '').toLowerCase(); return /^(cr|c|gr|cy|ct)$/.test(x) ? 'cr' : /^(dr|d)$/.test(x) ? 'dr' : null; };
   const RE_CREDIT_WORDS = /\b(REFUND|REFUNDED|REVERSAL|REVERSED|CASHBACK|CASH BACK|PAYMENT RECEIVED|THANK YOU|CREDIT ADJ\w*|WAIVER|WAIVED|CREDIT VOUCHER|CHARGEBACK)\b/i;
@@ -600,7 +600,7 @@ else if (typeof exports === 'object')
     const m = RE_AMOUNT.exec(text.trim());
     if (!m) {
       // whole number with an explicit Cr/Dr, e.g. "150 CR" (the decimal point may have been lost in a scan)
-      const n = /^(?:₹|`|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)\s*\(?(cr|dr|c\s?r|d\s?r)\)?[.,']?$/i.exec(text.trim());
+      const n = /^(?:₹|`|¥|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)\s*\(?(cr|dr|c\s?r|d\s?r)\)?[.,']?$/i.exec(text.trim());
       if (!n) return null;
       return { value: parseFloat(n[1].replace(/,/g, '')), suffix: normSuffix(n[2]), negative: false, noDec: true };
     }
@@ -1271,8 +1271,9 @@ else if (typeof exports === 'object')
       }
     }
     const foundSums = { debit: txns.filter(t => t.dir === 'debit').reduce((a2, t) => a2 + t.amount, 0), credit: txns.filter(t => t.dir === 'credit').reduce((a2, t) => a2 + t.amount, 0) };
+    let cardCs = null;
     if (isCard) {
-      const cs = cardSummary(allLines, foundSums, phantom);
+      const cs = cardCs = cardSummary(allLines, foundSums, phantom);
       if (cs.repaired) warnings.push('Some summary figures had the ₹ sign misread as a digit by the scan; the app worked out the right reading from how the figures add up.');
       // Reconcile rows with the statement's totals: each row may be either reading ("as printed" or "without a phantom first digit").
       let rowFixes = 0;
@@ -1311,7 +1312,8 @@ else if (typeof exports === 'object')
       if (!txns.some(t => t.noDec)) for (let k = warnings.length - 1; k >= 0; k--) if (/without a decimal point/.test(warnings[k])) warnings.splice(k, 1);
       if (cs.debit != null || cs.credit != null) tot = { debit: cs.debit, credit: cs.credit, source: [cs.dLabels.length && cs.dLabels.map(x => `"${x.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`).join(' + '), cs.cLabel && `"${cs.cLabel.replace(/\s*[({][^)}]{0,8}[)}]?\s*$/, '')}"`].filter(Boolean).join(' and ') };
     }
-    const bals = findBalances(allLines, isCard, opening, foundSums);
+    // cards: opening/outstanding come from the same summary reading as the totals (with any ₹-misread already corrected)
+    const bals = isCard ? (cardCs && cardCs.opening != null && cardCs.closing != null ? { opening: cardCs.opening, closing: cardCs.closing } : null) : findBalances(allLines, isCard, opening, foundSums);
     let hdrFound = null; for (const L of allLines) { const hh = findHeader(L); if (hh) { hdrFound = hh; break; } }
     const diagInfo = { header: hdrFound ? ['debit', 'credit', 'balance'].filter(k => hdrFound[k]).join('+') + (hdrFound.balance ? '' : ' (balance by position)') : 'none', opening, mode: txns.length && txns[0].how && /block|frombal/.test(txns[0].how) ? 'block' : 'rows' };
     return {
@@ -2068,7 +2070,7 @@ else if (typeof exports === 'object')
           self.postMessage({ id, ok: true, tsv: api.GetTSVText() });
         } else if (type === 'digits') {
           // re-read small images of amounts, expecting only digits, commas and points
-          api.SetVariable('tessedit_char_whitelist', '0123456789,.');
+          api.SetVariable('tessedit_char_whitelist', e.data.whitelist || '0123456789,.');
           api.SetVariable('tessedit_pageseg_mode', '7');
           const out = [];
           for (const img of e.data.images) {
@@ -2112,41 +2114,184 @@ else if (typeof exports === 'object')
       t = t.replace(/[Oo](?=[\d,.Oo]|$)/g, '0').replace(/[Il|]/g, '1').replace(/\s+(?=[\d,.])/g, '');
     return t;
   }
+  // ---- Currency-symbol learning: many statements print "₹" before every amount, and the scan reads it as 3, 2, 7, % ...
+  // We learn the symbol's SHAPE from the statement itself (the one shape that starts most amounts but never appears
+  // inside a number) and cut it off the picture before the number is read.
+  function glyphSegs(cv, w) {
+    const x0 = Math.max(0, Math.floor(w.left)), y0 = Math.max(0, Math.floor(w.top)), W = Math.min(cv.width - x0, Math.ceil(w.width)), H = Math.min(cv.height - y0, Math.ceil(w.height));
+    if (W < 4 || H < 4) return null;
+    const d = cv.getContext('2d').getImageData(x0, y0, W, H).data;
+    const ink = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) ink[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) < 140 ? 1 : 0;
+    const segs = []; let cur = null;
+    for (let x = 0; x < W; x++) {
+      let any = 0; for (let y = 0; y < H; y++) if (ink[y * W + x]) { any = 1; break; }
+      if (any) { if (!cur) cur = { a: x, b: x }; else cur.b = x; } else if (cur) { segs.push(cur); cur = null; }
+    }
+    if (cur) segs.push(cur);
+    let maxH = 0;
+    for (const g of segs) {
+      let t = H, b = -1; for (let y = 0; y < H; y++) for (let x = g.a; x <= g.b; x++) if (ink[y * W + x]) { if (y < t) t = y; if (y > b) b = y; }
+      g.t = t; g.bt = b; g.h = b - t + 1; maxH = Math.max(maxH, g.h);
+    }
+    for (const g of segs) {
+      g.major = g.h >= maxH * 0.55 && (g.b - g.a + 1) >= 2;
+      // ink coverage in an 8x12 grid: tolerant of sub-pixel shifts between copies of the same glyph
+      const bw = g.b - g.a + 1, bm = new Float32Array(96);
+      for (let y = g.t; y <= g.bt; y++) for (let x = g.a; x <= g.b; x++) if (ink[y * W + x]) bm[Math.min(11, Math.floor((y - g.t) * 12 / g.h)) * 8 + Math.min(7, Math.floor((x - g.a) * 8 / bw))]++;
+      const cell = (bw / 8) * (g.h / 12); for (let k = 0; k < 96; k++) bm[k] = Math.min(1, bm[k] / cell);
+      g.bm = bm; g.ar = bw / g.h; g.x0 = x0;
+    }
+    return segs;
+  }
+  const glyphSim = (a, b) => { if (Math.abs(a.ar - b.ar) > 0.3) return 0; let d = 0; for (let i = 0; i < 96; i++) d += Math.abs(a.bm[i] - b.bm[i]); return 1 - d / 96; };
+  /** Returns {template} if one glyph shape starts most amounts and never appears inside a number. */
+  function learnCurrencyGlyph(samples) {
+    const leads = samples.map(s => s.lead).filter(Boolean);
+    if (leads.length < 5) return null;
+    let best = null, bestN = 0;
+    for (const a of leads) { let n = 0; for (const b of leads) if (glyphSim(a, b) > 0.86) n++; if (n > bestN) { bestN = n; best = a; } }
+    if (!best || bestN < Math.max(5, leads.length * 0.5)) return null;
+    const inner = samples.flatMap(s => s.inner);
+    if (!inner.length) return null;
+    const asInner = inner.filter(g => glyphSim(best, g) > 0.86).length;
+    if (asInner > 1 || asInner / inner.length > 0.02) return null;   // the shape also turns up inside numbers: it's a digit, not a symbol
+    // a real digit is read the same way every time; a symbol the reader doesn't know comes out as 3, 2, %, ¥ or nothing
+    const reads = {}; let nr = 0;
+    for (const sm of samples) if (sm.lead && glyphSim(best, sm.lead) > 0.86) { reads[sm.first] = (reads[sm.first] || 0) + 1; nr++; }
+    const topRead = Math.max(...Object.values(reads));
+    if (nr && topRead / nr >= 0.9 && /\d/.test(Object.keys(reads).find(k => reads[k] === topRead))) return null;
+    // how close the symbol comes to any real digit in this statement sets how sure a match must be
+    let innerMax = 0; for (const g of inner) innerMax = Math.max(innerMax, glyphSim(best, g));
+    return { template: best, thr: Math.min(0.85, Math.max(0.72, innerMax + 0.04)) };
+  }
+  const AMOUNT_WORD = /^([+\-−]?)(\S{0,3}?)(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+\.\d{1,2}|\d{3,7})(\D{0,4})$/;
   /** Render each page as an image and read the words back with their positions. */
-  async function ocrPages(doc, name) {
+  async function ocrPages(doc, name, acctType) {
     toast(`${name} is an image-only PDF — reading it with text recognition (stays on this device)…`);
     await ocrInit();
-    const S = 3, pages = [];
-    for (let i = 1; i <= doc.numPages; i++) {
-      toast(`Reading page ${i} of ${doc.numPages} of ${name}…`);
+    const S = 3, pages = [], read = [];
+    const render = async (i) => {
       const page = await doc.getPage(i);
       const vp = page.getViewport({ scale: S });
       const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      return { cv, vp };
+    };
+    // pass 1: read every page, and note the shape of the first glyph of every amount
+    const samples = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      toast(`Reading page ${i} of ${doc.numPages} of ${name}…`);
+      const { cv, vp } = await render(i);
       const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
       const image = new Uint8Array(await blob.arrayBuffer());
       const { tsv } = await ocrCall({ type: 'recognize', image }, [image.buffer]);
-      const lines = {}, items = [];
+      const lines = {};
       for (const row of tsv.split('\n')) {
         const c = row.split('\t'); if (c.length < 12) continue;
         const key = c.slice(1, 5).join('.'), [left, top, width, height] = c.slice(6, 10).map(Number);
         if (c[0] === '4') lines[key] = { top, height, words: [] };
         else if (c[0] === '5' && c[11] && c[11].trim() && lines[key]) lines[key].words.push({ left, top, width, height, text: c[11].trim() });
       }
-      // second pass: re-read every amount on its own, zoomed in, as digits only (fixes e.g. 5 read as 6)
+      if (window.__simScan) window.__simScan(lines, i);   // tests only: imitate words the scan missed or garbled
+      if (!window.__noRupeeCut) try {
+        for (const ln of Object.values(lines)) ln.words.forEach((w, k) => {
+          const m = AMOUNT_WORD.exec(w.text);
+          if (m && (m[3].match(/\d/g) || []).length >= 2) {
+            const segs = glyphSegs(cv, w); if (!segs) return;
+            const maj = segs.filter(g => g.major), li = m[1] ? 1 : 0;   // a "+" in the same word comes first
+            if (maj.length < li + 2) return;
+            w.g = { m, lead: maj[li], inner: maj.slice(li + 1), first: (w.text.replace(/^[+\-−]/, '')[0] || '') }; samples.push(w.g);
+          } else if (w.text.length <= 2 && ln.words[k + 1] && AMOUNT_WORD.test(ln.words[k + 1].text) && ln.words[k + 1].left - (w.left + w.width) <= w.height * 0.8) {
+            const segs = glyphSegs(cv, w); const mj = segs && segs.filter(z => z.major);
+            if (mj && mj.length === 1) w.lone = mj[0];   // maybe the symbol, read as a separate little word
+          }
+        });
+      } catch (e) { console.warn('currency symbol step skipped', e); }
+      cv.width = cv.height = 0;
+      read.push({ lines, vp });
+    }
+    // learn the currency symbol's shape from the whole statement
+    let cur$ = null, thr$ = 0.8, cut$ = 0, filled$ = 0;
+    try { const L = learnCurrencyGlyph(samples); if (L) { cur$ = L.template; thr$ = L.thr; } } catch (e) { }
+    // pass 2: cut the symbol off, re-read each amount zoomed in as digits only, and build the text items
+    for (let i = 1; i <= doc.numPages; i++) {
+      const { lines, vp } = read[i - 1];
+      if (cur$) {
+        for (const ln of Object.values(lines)) {
+          for (const w of ln.words) {
+            const a = w.g; if (!a) continue;
+            const sim = glyphSim(cur$, a.lead);
+            if (window.__rupeeDbg) window.__rupeeDbg.push({ t: w.text, sim: +sim.toFixed(2), n: a.inner.length });
+            if (sim <= thr$) continue;
+            // cut the symbol off the picture; the number is re-read from what's left (below)
+            const core = a.m[3], nd = (core.match(/\d/g) || []).length, after = a.inner.length;
+            w.fallback = nd === after + 1 && !a.m[2] ? a.m[1] + core.replace(/^\d,?/, '') + a.m[4] : a.m[1] + core + a.m[4];
+            w.sign = a.m[1]; w.post = a.m[4]; w.nd = nd; w.text = w.fallback;   // best guess until the clean re-read
+            const cutX = a.lead.x0 + a.lead.b + 1;
+            w.width = w.left + w.width - cutX; w.left = cutX; w.cut = true; cut$++;
+          }
+          ln.words = ln.words.filter(w => !(w.lone && glyphSim(cur$, w.lone) > thr$ && (cut$++, true)));
+        }
+      }
+      const items = [];
+      let cvp = null; const getCv = async () => cvp || (cvp = (await render(i)).cv);
+      // rows with a date but nothing readable in the amount column: re-read just that spot, looking for an amount only
+      if (!window.__noGapFill && acctType === 'card') try {
+        const AMT = /^[+\-−]?\S?\d[\d,]*\.\d{2}(\s?(cr|dr))?$/i, DATEW = /^(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\]?|[0-9OoIlS]{1,3}[A-Za-z]{2,4})$/;
+        const LN = Object.values(lines), amtW = LN.flatMap(ln => ln.words.filter(w => AMT.test(w.text)));
+        const cols = {}; for (const w of amtW) { const k = Math.round((w.left + w.width) / 15); (cols[k] = cols[k] || []).push(w); }
+        const col = Object.values(cols).sort((a, b) => b.length - a.length)[0];
+        if (col && col.length >= 3) {
+          const colR = Math.max(...col.map(w => w.left + w.width)), colL = Math.min(...col.map(w => w.left)) - 10;
+          const todo = [];
+          for (const ln of LN) {
+            const ws = ln.words; if (ws.length < 2 || !DATEW.test(ws[0].text.replace(/\]$/, ''))) continue;
+            const cy = ln.top + ln.height / 2;   // the scan may split one row into pieces: look at everything at this height
+            const rowW = LN.flatMap(l2 => l2.words).filter(w => Math.abs(w.top + w.height / 2 - cy) < ln.height * 0.6);
+            const inCol = rowW.filter(w => w.left < colR + 45 && w.left + w.width > colL);
+            if (inCol.some(w => AMT.test(w.text) || /\d[\d,]*\.\d{2}/.test(w.text))) continue;
+            todo.push({ ln, inCol });
+          }
+          if (todo.length && todo.length <= 25) {
+            const cv = await getCv(), imgs = [];
+            for (const t of todo) {
+              const h2 = t.ln.height, sy = Math.max(0, t.ln.top - Math.round(h2 * 0.3)), sh = Math.min(cv.height - sy, Math.round(h2 * 1.6)), sx = Math.max(0, colL - 20), sw = Math.min(cv.width - sx, colR + 70 - sx), Z = 2;
+              const cc = document.createElement('canvas'); cc.width = sw * Z; cc.height = sh * Z;
+              const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high';
+              g.drawImage(cv, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
+              imgs.push(new Uint8Array(await (await new Promise(r => cc.toBlob(r, 'image/png'))).arrayBuffer()));
+              t.box = { left: sx + 20, top: t.ln.top, width: colR - colL, height: h2 };
+            }
+            const { texts } = await ocrCall({ type: 'digits', images: imgs, whitelist: '0123456789,.CRDr' }, imgs.map(x => x.buffer));
+            todo.forEach((t, k) => {
+              if (window.__gapDbg) window.__gapDbg.push({ line: t.ln.words.map(w => w.text).join(' | '), got: texts[k] });
+              const m = /(\d{1,3}(?:,\d{2,3})*\.\d{2})(cr|dr)?/i.exec((texts[k] || '').replace(/\s+/g, ''));
+              if (!m) return;
+              for (const l2 of LN) l2.words = l2.words.filter(w => !t.inCol.includes(w));
+              t.ln.words.push({ ...t.box, text: m[1] + (m[2] ? ' ' + m[2].toUpperCase() : ''), filled: true });
+              t.ln.words.sort((a, b) => a.left - b.left); filled$++;
+            });
+          }
+        }
+      } catch (e) { console.warn('gap fill skipped', e); }
       if (!window.__noDigitPass) try {
         const amountWords = [];
         for (const ln of Object.values(lines)) for (const w of ln.words) {
+          if (w.filled) continue;
+          if (w.cut) { amountWords.push({ w, cut: true }); continue; }
           const core = /^([+\-−]?[₹%]?)(\d[\d,]*\.\d{1,2}|\d{3,7})([^\d]*)$/.exec(w.text);
           if (core && (core[2].match(/\d/g) || []).length >= 3) amountWords.push({ w, pre: core[1], num: core[2], post: core[3] });
         }
         if (amountWords.length) {
+          const cv = await getCv();
           const imgs = [];
           for (const a of amountWords) {
             const pad = Math.round(a.w.height * 0.35), Z = 2;
-            const sx = Math.max(0, a.w.left - pad), sy = Math.max(0, a.w.top - pad);
-            const sw = Math.min(cv.width - sx, a.w.width + pad * 2), sh = Math.min(cv.height - sy, a.w.height + pad * 2);
+            const padL = a.w.cut ? 1 : pad;   // symbol already cut off: don't bring it back with the margin
+            const sx = Math.max(0, a.w.left - padL), sy = Math.max(0, a.w.top - pad);
+            const sw = Math.min(cv.width - sx, a.w.width + padL + pad), sh = Math.min(cv.height - sy, a.w.height + pad * 2);
             const cc = document.createElement('canvas'); cc.width = sw * Z; cc.height = sh * Z;
             const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high';
             g.drawImage(cv, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
@@ -2158,12 +2303,17 @@ else if (typeof exports === 'object')
             let t = (texts[k] || '').replace(/^[.,]+|[.,]+$/g, '');
             // the digits-only reading must look like the same kind of number (same digit count, same decimals)
             const digits = x => (x.match(/\d/g) || []).length;
+            if (a.cut) {   // symbol cut off: the clean picture's reading wins if it's a sensible number of the right size
+              const ok = /^\d{1,3}(,\d{2,3})*(\.\d{2})?$|^\d+(\.\d{2})?$/.test(t) && (digits(t) === a.w.nd || digits(t) === a.w.nd - 1) && /\./.test(t) === /\./.test(a.w.text);
+              if (ok) { a.w.text = a.w.sign + t + a.w.post; a.w.reread = true; }
+              return;
+            }
             if (!/^\d[\d,]*(\.\d{1,2})?$/.test(t) || digits(t) !== digits(a.num) || /\./.test(t) !== /\./.test(a.num)) return;
             if (t !== a.num) { a.w.text = a.pre + t + a.post; a.w.reread = true; }
           });
         }
       } catch (e) { console.warn('digit re-read skipped', e); }
-      cv.width = cv.height = 0;
+      if (cvp) cvp.width = cvp.height = 0;
       const pageH = vp.height / S;
       for (const ln of Object.values(lines)) {
         const y = pageH - (ln.top + ln.height / 2) / S, hh = ln.height / S * 0.8;
@@ -2177,6 +2327,8 @@ else if (typeof exports === 'object')
       }
       pages.push({ items });
     }
+    pages.rupeeCut = cut$; pages.gapFilled = filled$;
+    if (cut$) console.log('rupee symbol cut from', cut$, 'amounts');
     return pages;
   }
 
@@ -2252,7 +2404,7 @@ else if (typeof exports === 'object')
       if (!reason || !doc.numPages) return pages;
       try {
         if (reason !== 'notext') toast(`${file.name}: the text inside this PDF isn't usable${reason === 'garbled' ? ' (unusual font encoding)' : ''} — reading the pages as images instead…`);
-        const op = await ocrPages(doc, file.name); op.ocr = true; op.ocrReason = reason;
+        const op = await ocrPages(doc, file.name, type); op.ocr = true; op.ocrReason = reason;
         if (reason === 'nothing' && !parseStatement(op, { accountType: type }).txns.length) return pages;   // images didn't help either
         return op;
       } catch (e) { console.error(e); toast(`Text recognition failed: ${e.message}`, { error: true }); return pages; }
@@ -2282,6 +2434,8 @@ else if (typeof exports === 'object')
       row.categoryId = rule ? rule.categoryId : null; row.ruleId = rule ? rule.id : null;
       return row;
     });
+    if (pages.gapFilled) r.warnings.unshift(`The scan missed ${pages.gapFilled} amount${pages.gapFilled > 1 ? 's' : ''} on dated rows; the app re-read ${pages.gapFilled > 1 ? 'them' : 'it'} from the amount column. The safety check below confirms whether ${pages.gapFilled > 1 ? 'they are' : 'it is'} right.`);
+    if (pages.rupeeCut) r.warnings.unshift(`This statement prints ₹ before every amount. The app learned the symbol's shape from this statement and ignored it in ${pages.rupeeCut} amount${pages.rupeeCut > 1 ? 's' : ''}.`);
     if (pages.ocr) r.warnings.unshift(pages.ocrReason && pages.ocrReason !== 'notext' ? 'The text stored inside this PDF wasn\'t usable, so the pages were read as images (text recognition). Check the totals before importing.' : 'This statement is an image, so it was read with text recognition. Check the totals before importing.');
     return { file, pages, accountId, type, rows, warnings: r.warnings, lines: r.lines, diag, chars: visible.length, readable, ocr: !!pages.ocr, totals: r.totals, pdiag: r.diag };
   }
@@ -2925,7 +3079,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1504';
+window.APP_VERSION = '2026.11.30-1532';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
