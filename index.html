@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1641';</script>
+<script>window.APP_VERSION = '2026.11.30-1811';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -845,7 +845,7 @@ else if (typeof exports === 'object')
     // lines only a few points apart belong to the same row (scans often split them)
     const allLines = [];
     for (const l of rawLines) {
-      if (l.cells.every(c => /^[=+\-−–×x*()\s]+$/.test(c.text))) continue;   // "=  +  +  −" between a summary's headings and its figures
+      if (l.cells.every(c => /^[=+\-−–×x*()\s]+$/.test(c.text) || /^[^A-Za-z0-9₹]{1,2}$/.test(c.text))) continue;   // "=  +  +  −" or lone icons between a summary's headings and its figures
       const prev = allLines[allLines.length - 1];
       const kind = line => { const n = line.cells.filter(c => parseAmount(c.text)).length; return n === 0 ? 'labels' : n === line.cells.length ? 'values' : 'mixed'; };
       if (prev && prev.page === l.page && prev.y - l.y <= 4.5 && kind(prev) === kind(l) && kind(l) !== 'mixed') {
@@ -985,6 +985,38 @@ else if (typeof exports === 'object')
     const allLines = [];
     pages.forEach((p, i) => allLines.push(...buildLines(p.items, i + 1)));
     const warnings = [];
+    // a label glued to its figure ("Total Debit9,99,999.99"): split into label + figure
+    for (const L of allLines) {
+      let ch = false; const out = [];
+      for (const c of L.cells) {
+        const m = /^(.*[A-Za-z)])\s?((?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?:\s?(?:cr|dr))?)$/i.exec(c.text);
+        if (!m || m[1].trim().length < 3 || /\bbal(ance)?\s*:?$/i.test(m[1]) || matchDateLoose(c.text)) { out.push(c); continue; }
+        const f = m[1].length / c.text.length; ch = true;
+        out.push({ ...c, text: m[1].trim(), w: c.w * f }, { ...c, text: m[2], x: c.x + c.w * f, w: c.w * (1 - f) });
+      }
+      if (ch) { L.cells = out; L.text = out.map(c => c.text).join(' '); }
+    }
+    // "Balance : 52,967.10" printed as one piece of text (Dhanlaxmi): keep just the figure, as a balance
+    for (const L of allLines) {
+      let ch = false;
+      L.cells = L.cells.map(c => { const m = /^(?:closing\s+)?bal(?:ance)?\s*:\s*(-?[\d,]+\.\d{2}(?:\s*(?:cr|dr))?)$/i.exec(c.text); if (!m) return c; ch = true; return { ...c, text: m[1], isBal: true }; });
+      if (ch) L.text = L.cells.map(c => c.text).join(' ');
+    }
+    // Some bank fonts hand the ₹ sign over as a letter (HDFC's rupee font gives "C": "C 250.00", "C4,676.63").
+    // If many amounts carry the same stray capital letter in front, it's the ₹.
+    {
+      const RUP = /^([+\-−]?\s*)([A-Z`])\s?(\d{1,3}(?:,\d{2,3})*\.\d{2})$/;
+      const seen = {};
+      for (const L of allLines) for (const c of L.cells) { const m = RUP.exec(c.text); if (m && !/^(CR|DR)$/i.test(m[2])) seen[m[2]] = (seen[m[2]] || 0) + 1; }
+      const top = Object.entries(seen).sort((a, b) => b[1] - a[1])[0];
+      if (top && top[1] >= 5) {
+        for (const L of allLines) {
+          let ch = false;
+          for (const c of L.cells) { const m = RUP.exec(c.text); if (m && m[2] === top[0]) { c.text = m[1] + '₹' + m[3]; ch = true; } }
+          if (ch) L.text = L.cells.map(c => c.text).join(' ');
+        }
+      }
+    }
     // a summary table (headings like "Debits | Credits | Closing Bal" over one row of figures) is never a transaction
     for (let i = 0; i < allLines.length - 1; i++) {
       const L = allLines[i], N = allLines[i + 1];
@@ -1041,7 +1073,7 @@ else if (typeof exports === 'object')
       const best = Object.entries(edges).sort((a, b) => b[1] - a[1])[0];
       if (best && best[1] >= 3) amtCol = +best[0] * 6;
     }
-    let repairedDates = 0, noDecRows = 0, undated = 0;
+    let repairedDates = 0, noDecRows = 0, undated = 0, plusRows = 0;
 
     for (const line of allLines) {
       if (line.merged || line.summary) continue;
@@ -1156,6 +1188,7 @@ else if (typeof exports === 'object')
         dir = (a.suffix === 'cr' || a.negative) ? 'credit' : 'debit';
         how = a.suffix ? 'suffix' : 'default';
         if (!a.suffix && !a.negative && RE_CREDIT_WORDS.test(desc)) { dir = 'credit'; how = 'words'; }
+        if (a.plus) plusRows++;
       } else {
         let txnA = null;
         if (header) {
@@ -1196,6 +1229,9 @@ else if (typeof exports === 'object')
       lastLine = line;
     }
 
+    // statements that mark every credit with a "+" (HDFC): a row without one is money out, whatever its wording
+    // ("Cashback_Reversal", "ADJ_10% Swiggy CashBack" are charges there)
+    if (isCard && plusRows >= 2) for (const t of txns) if (t.how === 'words') { t.dir = 'debit'; t.how = 'default'; }
     if (!isCard || txns.length === 0) {
       const b = blockParse(allLines.filter(l => !l.summary));
       if (b.txns.length > txns.length) {
@@ -2519,8 +2555,14 @@ else if (typeof exports === 'object')
     try {
       const pages = [];
       for (let i = 1; i <= doc.numPages; i++) {
-        const tc = await (await doc.getPage(i)).getTextContent();
-        pages.push({ items: tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) })) });
+        const page = await doc.getPage(i), tc = await page.getTextContent();
+        // positions as the page is DISPLAYED: some banks store the page sideways and rotate it for viewing
+        const vp = page.getViewport({ scale: 1 });
+        pages.push({ items: tc.items.map(it => {
+          const t = pdfjsLib.Util.transform(vp.transform, it.transform);
+          const fh = Math.hypot(t[2], t[3]) || it.height || Math.abs(it.transform[3]);
+          return { str: it.str, x: t[4], y: vp.height - t[5], w: it.width, h: it.height ? Math.min(it.height, fh * 1.5) || fh : fh };
+        }) });
       }
       const all = pages.map(pg => pg.items.map(i => i.str).join('')).join('').replace(/\s/g, '');
       const readable = (all.match(/[A-Za-z0-9.,\/\-:]/g) || []).length;
@@ -3207,7 +3249,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1641';
+window.APP_VERSION = '2026.11.30-1811';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
