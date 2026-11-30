@@ -187,7 +187,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-1543';</script>
+<script>window.APP_VERSION = '2026.11.30-1624';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -791,7 +791,15 @@ else if (typeof exports === 'object')
     }
     for (let i = 0; i < allLines.length; i++) {
       const L = allLines[i];
-      const hd = findHeader(L); if (hd) { header = hd; continue; }
+      const hd = findHeader(L);
+      if (hd) {
+        // "Opening Balance | Dr Count | Cr Count | Debits | Credits | Closing Bal" with a row of figures right under it is a
+        // summary table, not the heading of a transaction table
+        const N0 = allLines[i + 1];
+        const summaryRow = N0 && N0.page === L.page && L.y - N0.y <= 22 && !matchDateLoose(N0.cells[0].text) &&
+          N0.cells.filter(c => parseAmount(c.text)).length >= 2 && N0.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text));
+        if (!summaryRow) { header = hd; continue; }
+      }
       const amtCells = L.cells.filter(c => parseAmount(c.text));
       // 1) "Transaction Totals  1,234.00  5,678.00" inside the transaction table, under the Deposits / Withdrawals columns.
       //    Only exact labels: "Total Deposits and Investments" / "Total Borrowings" etc. are balances, not period totals.
@@ -956,6 +964,13 @@ else if (typeof exports === 'object')
     } else {
       opening = openingFromRows;
       for (const L of allLines) if (/closing\s+bal/i.test(L.text)) { const a = L.cells.map(val).filter(x => x != null); if (a.length) closing = a[a.length - 1]; }
+      // a summary table ("Opening Balance ... Closing Bal" over a row of figures), wherever it is in the statement
+      if (opening == null || closing == null) for (const p of labelValuePairs(allLines)) {
+        if (p.kind !== 'table' && p.kind !== 'stack') continue;
+        const v = p.a.suffix === 'dr' ? -p.a.value : p.a.value;
+        if (opening == null && /opening\s+bal/i.test(p.label)) opening = v;
+        else if (/closing\s+bal/i.test(p.label)) closing = v;
+      }
     }
     return opening != null && closing != null ? { opening, closing } : null;
   }
@@ -970,6 +985,12 @@ else if (typeof exports === 'object')
     const allLines = [];
     pages.forEach((p, i) => allLines.push(...buildLines(p.items, i + 1)));
     const warnings = [];
+    // a summary table (headings like "Debits | Credits | Closing Bal" over one row of figures) is never a transaction
+    for (let i = 0; i < allLines.length - 1; i++) {
+      const L = allLines[i], N = allLines[i + 1];
+      if (!findHeader(L) || N.page !== L.page || L.y - N.y > 22 || matchDateLoose(N.cells[0].text)) continue;
+      if (N.cells.filter(c => parseAmount(c.text)).length >= 2 && N.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text))) { L.summary = N.summary = true; }
+    }
 
     // Infer statement year for dates printed without a year.
     let maxFull = null;
@@ -1023,7 +1044,7 @@ else if (typeof exports === 'object')
     let repairedDates = 0, noDecRows = 0, undated = 0;
 
     for (const line of allLines) {
-      if (line.merged) continue;
+      if (line.merged || line.summary) continue;
       const h = findHeader(line);
       if (h) { header = h; cur = null; lastLine = line; continue; }
 
@@ -1176,7 +1197,7 @@ else if (typeof exports === 'object')
     }
 
     if (!isCard || txns.length === 0) {
-      const b = blockParse(allLines);
+      const b = blockParse(allLines.filter(l => !l.summary));
       if (b.txns.length > txns.length) {
         txns = b.txns.map(t => {
           let y = t.dm.y, mo = t.dm.m, d = t.dm.d;
@@ -2149,8 +2170,16 @@ else if (typeof exports === 'object')
     const x0 = Math.max(0, Math.floor(w.left)), y0 = Math.max(0, Math.floor(w.top)), W = Math.min(cv.width - x0, Math.ceil(w.width)), H = Math.min(cv.height - y0, Math.ceil(w.height));
     if (W < 4 || H < 4) return null;
     const d = cv.getContext('2d').getImageData(x0, y0, W, H).data;
-    const ink = new Uint8Array(W * H);
-    for (let i = 0; i < W * H; i++) ink[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) < 140 ? 1 : 0;
+    const ink = new Uint8Array(W * H), lum = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) lum[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    // background = the typical brightness along the edges; text is whatever differs from it (handles white-on-colour boxes)
+    const edge = []; for (let x = 0; x < W; x++) { edge.push(lum[x], lum[(H - 1) * W + x]); } for (let y = 0; y < H; y++) { edge.push(lum[y * W], lum[y * W + W - 1]); }
+    edge.sort((a, b) => a - b); const bg = edge[edge.length >> 1], dark = bg < 128;
+    for (let i = 0; i < W * H; i++) {
+      const r = d[i * 4], g2 = d[i * 4 + 1], b = d[i * 4 + 2], sat = Math.max(r, g2, b) - Math.min(r, g2, b);
+      // coloured text (green credits) is light and thin, so colour counts as ink as well as darkness
+      ink[i] = dark ? (lum[i] > bg + 70 ? 1 : 0) : (lum[i] < Math.min(170, bg - 50) || (sat > 60 && lum[i] < bg - 25) ? 1 : 0);
+    }
     const segs = []; let cur = null;
     for (let x = 0; x < W; x++) {
       let any = 0; for (let y = 0; y < H; y++) if (ink[y * W + x]) { any = 1; break; }
@@ -2170,6 +2199,7 @@ else if (typeof exports === 'object')
       const cell = (bw / 8) * (g.h / 12); for (let k = 0; k < 96; k++) bm[k] = Math.min(1, bm[k] / cell);
       g.bm = bm; g.ar = bw / g.h; g.x0 = x0;
     }
+    segs.dark = dark;
     return segs;
   }
   const glyphSim = (a, b) => { if (Math.abs(a.ar - b.ar) > 0.3) return 0; let d = 0; for (let i = 0; i < 96; i++) d += Math.abs(a.bm[i] - b.bm[i]); return 1 - d / 96; };
@@ -2247,22 +2277,41 @@ else if (typeof exports === 'object')
     // pass 2: cut the symbol off, re-read each amount zoomed in as digits only, and build the text items
     for (let i = 1; i <= doc.numPages; i++) {
       const { lines, vp } = read[i - 1];
+      let cvp = null; const getCv0 = async () => cvp || (cvp = (await render(i)).cv);
       if (dropFirst) {
-        // the account says every amount starts with ₹: drop the first symbol of every amount
+        // the account says every amount has a ₹ in front: on the PICTURE, cut the first full-height symbol just left of
+        // (or at the start of) each amount, then read the number from what's left (pass below). The scan's text isn't
+        // used, because it sometimes reads the ₹ as 3 or 2 and sometimes leaves it out altogether.
+        const cv = await getCv0(i);
+        const DATEW2 = /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\]?$|^\d{1,2}[A-Za-z]{3}/;
         for (const ln of Object.values(lines)) {
-          const ws = ln.words, drop = new Set();
-          ws.forEach((w, k) => {
-            if (w.loneAny) { drop.add(w); return; }                 // the ₹ came out as its own little word
-            const a = w.g; if (!a) return;
-            if (/^(19|20)\d{2}$/.test(w.text) || /^\d{1,2}:\d{2}/.test(w.text)) return;   // a year or a time, not money
-            if (k > 0 && drop.has(ws[k - 1])) return;               // its ₹ was that little word: nothing to cut
-            const core = a.m[3], nd = (core.match(/\d/g) || []).length;
-            w.sign = a.m[1]; w.post = a.m[4]; w.nd = nd;
-            w.fallback = w.text = a.m[1] + (a.m[2] ? core : core.replace(/^\d,?/, '')) + a.m[4];
-            const cutX = a.lead.x0 + a.lead.b + 1;
-            w.width = w.left + w.width - cutX; w.left = cutX; w.cut = true; cut$++;
-          });
-          cut$ += drop.size; ln.words = ws.filter(w => !drop.has(w));
+          const hasDate = ln.words.some(w => DATEW2.test(w.text));
+          ln.words = ln.words.filter(w => !w.loneAny);                  // the ₹ read as its own little word
+          for (const w of ln.words) {
+            const t = w.text.replace(/^[+\-−]/, '');
+            const money = /\d\.\d{2}$|\d,\d{2,3}(,\d{3})?$|\d\.\d{2}\s?(cr|dr)$/i.test(t) || (hasDate && /^\S?[\d,]{4,10}$/.test(t));
+            if (!money || /^(19|20)\d{2}$/.test(t) || /^\d{1,2}:\d{2}/.test(t)) continue;
+            const ext = Math.round(w.height * 1.3);
+            const reg = { left: Math.max(0, w.left - ext), top: w.top, width: w.width + Math.min(ext, w.left), height: w.height };
+            const segs = glyphSegs(cv, reg); if (!segs) continue;
+            const maxH = Math.max(...segs.map(g => g.h));
+            const lead = segs.find(g => g.h >= maxH * 0.8);                // "+" and "-" are shorter, so they're skipped
+            if (!lead) continue;
+            const cutX = lead.x0 + lead.b + 1;
+            if (window.__dropDbg) window.__dropDbg.push({ t: w.text, h: w.height, wl: w.left, segs: segs.map(g => `${g.x0 + g.a}-${g.x0 + g.b}:${g.h}`).join(' ') });
+            if (cutX >= w.left + w.width - w.height * 0.5) continue;       // nothing left to read
+            // the scan sometimes leaves the end of a number out of the word ("₹19,80" for ₹19,800.00): extend the word
+            // over any symbols that follow at normal letter spacing
+            const rr = glyphSegs(cv, { left: w.left, top: w.top, width: w.width + Math.round(w.height * 3), height: w.height });
+            if (rr && rr.length) {
+              let end = w.left + w.width;
+              for (const g of rr) { const gx = g.x0 + g.a; if (gx <= end + 1) { end = Math.max(end, g.x0 + g.b + 1); continue; } if (gx - end < w.height * 0.45) end = g.x0 + g.b + 1; else break; }
+              if (end > w.left + w.width) w.width = end - w.left;
+            }
+            w.sign = /^[+]/.test(w.text) ? '+' : ''; w.origText = w.text;
+            w.fallback = w.text = w.sign + (/^\S?\d/.test(t) && cutX > w.left + 2 ? t.replace(/^\D?\d,?/, '') : t.replace(/^\D/, ''));
+            w.width = w.left + w.width - cutX; w.left = cutX; w.cut = true; w.dropMode = true; w.dark = segs.dark; cut$++;
+          }
         }
       } else if (cur$) {
         for (const ln of Object.values(lines)) {
@@ -2282,7 +2331,7 @@ else if (typeof exports === 'object')
         }
       }
       const items = [];
-      let cvp = null; const getCv = async () => cvp || (cvp = (await render(i)).cv);
+      const getCv = getCv0;
       // rows with a date but nothing readable in the amount column: re-read just that spot, looking for an amount only
       if (!window.__noGapFill && acctType === 'card') try {
         const AMT = /^[+\-−]?\S?\d[\d,]*\.\d{2}(\s?(cr|dr))?$/i, DATEW = /^(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\]?|[0-9OoIlS]{1,3}[A-Za-z]{2,4})$/;
@@ -2345,12 +2394,18 @@ else if (typeof exports === 'object')
           const imgs = [];
           for (const a of amountWords) {
             const pad = Math.round(a.w.height * 0.35), Z = 2;
-            const padL = a.w.cut ? 1 : pad;   // symbol already cut off: don't bring it back with the margin
+            const padL = a.w.cut ? -1 : pad;   // symbol already cut off: start just after it (a sliver of it reads as "1")
             const sx = Math.max(0, a.w.left - padL), sy = Math.max(0, a.w.top - pad);
             const sw = Math.min(cv.width - sx, a.w.width + padL + pad), sh = Math.min(cv.height - sy, a.w.height + pad * 2);
-            const cc = document.createElement('canvas'); cc.width = sw * Z; cc.height = sh * Z;
-            const g = cc.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high';
-            g.drawImage(cv, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
+            const mL = a.w.cut ? pad : 0;   // white margin on the left instead
+            const cc = document.createElement('canvas'); cc.width = (sw + mL) * Z; cc.height = sh * Z;
+            const g = cc.getContext('2d'); g.fillStyle = a.w.dark ? '#000' : '#fff'; g.fillRect(0, 0, cc.width, cc.height); g.imageSmoothingQuality = 'high';
+            g.drawImage(cv, sx, sy, sw, sh, mL * Z, 0, sw * Z, cc.height);
+            if (a.w.dark) {   // light text on a coloured box: turn it into dark text on white for the reader
+              const id = g.getImageData(0, 0, cc.width, cc.height), dd = id.data;
+              for (let q = 0; q < dd.length; q += 4) { const v = 255 - (dd[q] * 0.3 + dd[q + 1] * 0.59 + dd[q + 2] * 0.11); dd[q] = dd[q + 1] = dd[q + 2] = v; }
+              g.putImageData(id, 0, 0);
+            }
             const b2 = await new Promise(r => cc.toBlob(r, 'image/png'));
             imgs.push(new Uint8Array(await b2.arrayBuffer()));
           }
@@ -2359,6 +2414,16 @@ else if (typeof exports === 'object')
             let t = (texts[k] || '').replace(/^[.,]+|[.,]+$/g, '');
             // the digits-only reading must look like the same kind of number (same digit count, same decimals)
             const digits = x => (x.match(/\d/g) || []).length;
+            if (a.w.dropMode) {   // ₹ cut off the picture: trust the clean reading if it's a number
+              let u = (texts[k] || '').replace(/^[.,]+|[.,]+$/g, '');
+              if (window.__dropDbg) window.__dropDbg.push({ reread: a.w.origText, got: texts[k] });
+              if (!/^\d[\d,]*(\.\d{1,2})?$/.test(u)) return;
+              const intOk = !/\./.test(a.w.origText) && /\d,\d{3}$/.test(a.w.origText) && /,\d{3}$/.test(u);   // e.g. a limit "₹1,38,000"
+              if (!/\./.test(u) && !intOk) { const dg = u.replace(/,/g, ''); if (dg.length < 3) return; u = dg.slice(0, -2) + '.' + dg.slice(-2); }
+              u = u.replace(/,/g, ''); const [ip, dp] = u.split('.');
+              a.w.text = a.w.sign + (+ip).toLocaleString('en-IN') + (dp != null ? '.' + dp.padEnd(2, '0') : ''); a.w.reread = true;
+              return;
+            }
             if (a.cut) {   // symbol cut off: the clean picture's reading wins if it's a sensible number of the right size
               const ok = /^\d{1,3}(,\d{2,3})*(\.\d{2})?$|^\d+(\.\d{2})?$/.test(t) && (digits(t) === a.w.nd || digits(t) === a.w.nd - 1) && /\./.test(t) === /\./.test(a.w.text);
               if (ok) { a.w.text = a.w.sign + t + a.w.post; a.w.reread = true; }
@@ -3136,7 +3201,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-1543';
+window.APP_VERSION = '2026.11.30-1624';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
