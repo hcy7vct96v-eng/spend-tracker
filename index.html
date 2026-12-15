@@ -97,6 +97,11 @@ table { border-collapse:collapse; width:100%; }
 .dirBtn, .pDir { min-height:0; padding:0 7px; margin-right:6px; font-weight:700; border-radius:6px; }
 .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:6px; background:var(--surface2); color:var(--text2); margin-left:4px; }
 .tag.warn { background:var(--warnbg); color:var(--text); } .tag.link { color:var(--accent); }
+.tag.work { background:#e8f0fe; color:#1a4fb4; } @media (prefers-color-scheme: dark) { .tag.work { background:#1f2f4d; color:#a9c4ff; } }
+.workBtn { opacity:.3; filter:grayscale(1); } .workBtn.on { opacity:1; filter:none; }
+table.tx tbody tr[data-id] { touch-action:pan-y; transition:transform .15s; } table.tx tbody tr.swipeok { box-shadow:inset 4px 0 0 #1a4fb4; background:#e8f0fe; }
+@media (prefers-color-scheme: dark) { table.tx tbody tr.swipeok { background:#1f2f4d; } }
+.swipehint { display:none; } @media (hover: none) { .swipehint { display:inline; } }
 .formrow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
 .chk { display:inline-flex; align-items:center; gap:6px; }
 .drop { display:block; border:2px dashed var(--line); border-radius:12px; padding:28px; text-align:center; cursor:pointer; margin-top:6px; }
@@ -189,7 +194,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.11.30-2206';</script>
+<script>window.APP_VERSION = '2026.12.15-1247';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -1525,6 +1530,7 @@ else if (typeof exports === 'object')
     ['inv_redeem', 'Investments sold / redeemed (proceeds)', 'income', 'Capital gains', 'This is sale money, not profit. Your CA computes gains from the capital-gains statement (broker / CAMS / KFintech).'],
     ['other_inc', 'Other income', 'income', 'Other sources', ''],
     ['not_income', 'Refunds & reimbursements (not income)', 'income', 'Not taxable', ''],
+    ['ins_payout', 'Life-insurance payouts (tax-free if policy conditions are met)', 'income', 'Not taxable', 'Survival benefits, maturity and money-back payouts. Tax-free only if (1) the yearly premium is at most 10% of the sum assured (for policies issued after April 2012), and (2) for non-ULIP policies issued from 1 April 2023, your total premiums on such policies are at most ₹5 lakh a year. If either fails, your CA shows it as income from other sources. Death claims are always tax-free.'],
     ['gift_rel', 'Money from spouse / relatives (exempt gifts)', 'income', 'Not taxable', 'Not income: money from a spouse, parent or other relative is an exempt gift. Listed so your CA can see where large deposits came from. Interest earned on money your spouse put in may be taxed in her hands (clubbing) — your CA will decide.'],
     ['pe_equip', 'Medical equipment & instruments', 'expense', 'Professional expenses', ''],
     ['pe_cme', 'CME, conferences, journals & books', 'expense', 'Professional expenses', ''],
@@ -1570,7 +1576,7 @@ else if (typeof exports === 'object')
     ['salary', 'Professional Fees / Salary', 'income', 'prof', 'prof'], ['rentinc', 'Rent Received', 'income', 'rent_in', 'rent_in'],
     ['interest', 'Interest – Savings', 'income', 'int_sb', 'int_sb'], ['int_fd', 'Interest – FD / RD', 'income', 'int_fd', 'int_fd'],
     ['dividend', 'Dividends', 'income', 'div', 'div'],
-    ['refund', 'Refunds & Cashback', 'income', 'not_income', 'not_income'], ['spouse', 'Spouse (joint account share)', 'transfer', 'personal', 'gift_rel'], ['otherinc', 'Other Income', 'income', 'other_inc', 'other_inc'],
+    ['refund', 'Refunds & Cashback', 'income', 'not_income', 'not_income'], ['ins_save', 'Insurance savings plan', 'investment', 'd_80c', 'ins_payout'], ['spouse', 'Spouse (joint account share)', 'transfer', 'personal', 'gift_rel'], ['otherinc', 'Other Income', 'income', 'other_inc', 'other_inc'],
     ['ccpay', 'Credit Card Payment', 'transfer', 'ignore', 'ignore'], ['self', 'Self Transfer', 'transfer', 'ignore', 'ignore'],
     ['mf', 'Mutual Funds', 'investment', 'inv_buy', 'inv_redeem'], ['stocks', 'Stocks', 'investment', 'inv_buy', 'inv_redeem'],
     ['ppf', 'PPF / EPF', 'investment', 'd_80c', 'inv_redeem'], ['nps', 'NPS', 'investment', 'd_nps', 'inv_redeem'],
@@ -1663,6 +1669,9 @@ else if (typeof exports === 'object')
     ['ach-cr', 'dividend', 'credit', 100], ['ach cr', 'dividend', 'credit', 100], ['ach/cr', 'dividend', 'credit', 100], ['achcr', 'dividend', 'credit', 100],
     ['nach-cr', 'dividend', 'credit', 100], ['nach cr', 'dividend', 'credit', 100], ['ach c-', 'dividend', 'credit', 100], ['ach credit', 'dividend', 'credit', 100],
     ['idcw', 'dividend', 'credit', 100],
+    // payouts from life-insurance savings plans (guaranteed-income, money-back, endowment)
+    ['survival', 'ins_save', 'credit', 50], ['surv ben', 'ins_save', 'credit', 50], ['policy maturity', 'ins_save', 'credit', 50], ['maturity claim', 'ins_save', 'credit', 50],
+    ['money back', 'ins_save', 'credit', 50], ['moneyback', 'ins_save', 'credit', 50], ['guaranteed income', 'ins_save', 'credit', 50],
   ].map(([pattern, categoryId, dir, prio], i) => ({ id: 'b' + i, pattern, categoryId, dir: dir || 'any', builtin: true, prio: prio || 0 }));
 
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -1689,6 +1698,7 @@ else if (typeof exports === 'object')
       let best = null;
       for (const r of rules) {
         if (r.accountId && r.accountId !== txn.accountId) continue;
+        if (!r.builtin && isCodeRule(r.pattern)) continue;   // a rule whose text is only "P M", "IFT", "NEFT CR"... would match unrelated payments
         if (!ruleMatches(r, txn.desc, txn.dir)) continue;
         const score = r.pattern.length + (r.dir && r.dir !== 'any' ? 0.5 : 0) + (r.accountId ? 0.25 : 0) + (r.prio || 0);
         if (!best || score > best.score) best = { rule: r, score };
@@ -1701,6 +1711,15 @@ else if (typeof exports === 'object')
   const STOP = new Set(['UPI', 'DR', 'CR', 'P2A', 'P2M', 'PAYMENT', 'NA', 'SENT', 'RECEIVED', 'TO', 'FROM', 'UPI PAYMENT', 'TO TRANSFER', 'BY TRANSFER',
     'TRANSFER', 'ACH', 'ACH D', 'ACH C', 'NACH', 'BIL', 'ONL', 'IMPS', 'NEFT', 'RTGS', 'MMT', 'POS', 'ECOM', 'PUR', 'INB', 'MOB', 'BBPS', 'PAY', 'COLLECT',
     'REQ', 'PAYMENT FROM PHONE', 'ELECTRO', 'ELECTRON', 'EPS', 'VPS', 'MPS', 'UPIINTENT', 'OID', 'REF', 'TXN', 'YBL', 'OKAXIS', 'OKSBI', 'OKICICI', 'OKHDFCBANK', 'PAYTM', 'IBL', 'AXL', 'NO REMARKS']);
+  // Standard Indian transaction-type codes: they say HOW money moved, never WHO it went to, so they are never used to
+  // group transactions or as rule text. P2A/P2M/P2P = person-to-account/merchant/person, IFT/INFT = internal fund
+  // transfer, TPT = third-party transfer, MMT = mobile money transfer, ECS/NACH/ACH = clearing, CMS = cash management...
+  const TXN_CODES = new Set(['P2A', 'P2M', 'P2P', 'P2B', 'IFT', 'INFT', 'TPT', 'OBT', 'NFT', 'MMT', 'ECS', 'CMS', 'NACH', 'ACH', 'APBS', 'BIL', 'ONL', 'BPAY',
+    'IB', 'MB', 'INB', 'MOB', 'NWD', 'ATW', 'ATM', 'CHQ', 'CLG', 'TRF', 'TFR', 'BY', 'SI', 'BU', 'IPS', 'APS', 'VPS', 'MPS', 'EPS', 'PCD', 'POS', 'ECOM',
+    'PG', 'UPI', 'IMPS', 'NEFT', 'RTGS', 'TXN', 'CR', 'DR', 'REF', 'UTR', 'RRN', 'INF', 'FT', 'IMPS P2A', 'IMPS P2M', 'UPI TXN', 'UPI CR', 'UPI DR',
+    'NEFT CR', 'NEFT DR', 'RTGS CR', 'RTGS DR', 'IMPS CR', 'IMPS DR', 'ACH CR', 'ACH DR', 'NACH CR', 'NACH DR', 'ECS CR', 'ECS DR', 'MMT IMPS', 'BIL ONL']);
+  const isCodeOnly = clean => TXN_CODES.has(clean) || clean.split(' ').every(w => w.length === 1 || TXN_CODES.has(w));
+  const isCodeRule = pat => { const c = String(pat || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim(); return !c || isCodeOnly(c) || TXN_CODES.has(String(pat).toUpperCase().trim()); };
   const BANKCODES = /^(HDFC|ICIC|SBIN|UTIB|KKBK|YESB|PYTM|BARB|PUNB|IDIB|CNRB|UBIN|INDB|IDFB|FDRL|AIRP|BKID|MAHB|IOBA|UCBA|CIUB|KARB|RATN|AUBL|JIOP|ESFB)\w*$/;
 
   /** A short, stable key for grouping similar transactions (e.g. "SWIGGY", "RAMESH KUMAR"). */
@@ -1714,7 +1733,8 @@ else if (typeof exports === 'object')
         if (/^[A-Z]{4}0[A-Z0-9]{6}$/.test(p)) continue;
         if (BANKCODES.test(p) && !/\s/.test(p)) continue;
         if ((p.match(/\d/g) || []).length > p.length / 2) continue;
-        if (clean.length < 3 || STOP.has(clean)) continue;
+        if (TXN_CODES.has(p.replace(/\s+/g, ' ').trim())) continue;     // P2A, P2M, IFT ... (checked before digits are removed)
+        if (clean.length < 3 || STOP.has(clean) || isCodeOnly(clean)) continue;
         return clean.split(' ').slice(0, 3).join(' ');
       }
     }
@@ -1724,13 +1744,13 @@ else if (typeof exports === 'object')
     let best = [], cur = [];
     for (const raw of s.split(/\s+/)) {
       const w = raw.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '');
-      if (w.length > 1 && /^[A-Z][A-Z&'.]*$/.test(w) && !SOFT.has(w) && !/^\d/.test(raw)) { cur.push(w); if (cur.length > best.length) best = cur.slice(); }
+      if (w.length > 1 && /^[A-Z][A-Z&'.]*$/.test(w) && !SOFT.has(w) && !TXN_CODES.has(w) && !/^\d/.test(raw)) { cur.push(w); if (cur.length > best.length) best = cur.slice(); }
       else cur = [];
     }
     return best.slice(0, 3).join(' ') || s.replace(/[^A-Z ]+/g, ' ').trim().split(/\s+/).slice(0, 2).join(' ') || '?';
   }
 
-  const api = { DEFAULT_CATEGORIES, TAX_GROUPS, HEAD_ORDER, BUILTIN, categorize, merchantKey, ruleMatches };
+  const api = { DEFAULT_CATEGORIES, TAX_GROUPS, HEAD_ORDER, BUILTIN, categorize, merchantKey, ruleMatches, isCodeRule };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Categorizer = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1756,7 +1776,7 @@ else if (typeof exports === 'object')
   // ---------- state ----------
   let S = load();
   function blank() {
-    return { version: 3, mnotes: {}, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
+    return { version: 5, mnotes: {}, accounts: [], categories: DEFAULT_CATEGORIES.map(c => ({ ...c })), taxGroups: TAX_GROUPS.map(g => ({ ...g })), rules: [], txns: [], imports: [], settings: { useBuiltins: true } };
   }
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw); return migrate(Object.assign(blank(), s)); } } catch (e) { console.warn(e); }
@@ -1779,7 +1799,9 @@ else if (typeof exports === 'object')
     if (!Array.isArray(st.taxGroups) || !st.taxGroups.length) st.taxGroups = TAX_GROUPS.map(g => ({ ...g }));
     else for (const g of TAX_GROUPS) if (!st.taxGroups.find(x => x.id === g.id)) st.taxGroups.push({ ...g });
     if ((st.version || 1) < 2) { st.version = 2; st._reapply = true; }
-    if (st.version < 3) { st.version = 3; st._reapply = true; }   // dividend (ACH/NACH credit) rules: re-sort automatically sorted transactions once
+    if (st.version < 3) { st.version = 3; st._reapply = true; }
+    if (st.version < 4) { st.version = 4; st._reapply = true; }   // rules whose text is only a transaction-type code are now ignored: re-sort once
+    if (st.version < 5) { st.version = 5; st._reapply = true; }   // insurance savings plan: sort survival-benefit payouts once
     return st;
   }
   let saveTimer = null;
@@ -1808,9 +1830,13 @@ else if (typeof exports === 'object')
   }
   const noteHtml = (t, cls) => { const n = merchantNote(t); return (n ? `<div class="mnote ${cls || ''}">📝 ${h(n)}</div>` : '') + (t.note ? `<div class="muted small">✎ ${h(t.note)}</div>` : ''); };
   /** Which CA group a transaction belongs to: per-transaction override, else from its category. */
+  // where a 💼 work-tagged expense goes in the CA report, by its everyday category
+  const WORK_GROUP = { travel: 'pe_travel', transport: 'pe_travel', fuel: 'pe_travel', mobile: 'pe_phone', education: 'pe_cme', subscriptions: 'pe_cme', fees: 'pe_other' };
+  function workGroupOf(t) { const g = WORK_GROUP[t.categoryId] || 'pe_other'; return tgroup(g) ? g : 'pe_other'; }
   function taxGroupOf(t) {
     if (t.taxGroup && tgroup(t.taxGroup)) return t.taxGroup;
     const c = t.categoryId && cat(t.categoryId); if (!c) return null;
+    if (t.work && t.dir === 'debit' && c.type === 'expense' && (c.taxOut || 'personal') === 'personal') return workGroupOf(t);
     return t.dir === 'credit' ? c.taxIn : c.taxOut;
   }
   const fyOf = d => { const y = +d.slice(0, 4), m = +d.slice(5, 7); return m >= 4 ? y : y - 1; };
@@ -1835,6 +1861,7 @@ else if (typeof exports === 'object')
       if (t.catBy === 'user' || t.catBy === 'link') continue;
       const r = bestRule(t);
       t.categoryId = r ? r.categoryId : null; t.ruleId = r ? r.id : null; t.catBy = r ? 'rule' : null;
+      if (t.workBy !== 'user') { if (r && r.work && t.dir === 'debit') { t.work = true; t.workBy = 'rule'; } else if (t.workBy === 'rule') { t.work = false; t.workBy = null; } }
     }
   }
 
@@ -2023,7 +2050,7 @@ else if (typeof exports === 'object')
   function filtered() {
     const p = curPeriod(), q = F.q.trim().toUpperCase();
     return S.txns.filter(t => inPeriod(t, p) && (!F.acct || t.accountId === F.acct) &&
-      (!F.cat || (F.cat === '_none' ? !t.categoryId : F.cat.startsWith('_type:') ? typeOf(t) === F.cat.slice(6) : t.categoryId === F.cat)) &&
+      (!F.cat || (F.cat === '_none' ? !t.categoryId : F.cat === '_work' ? (t.work && t.dir === 'debit') : F.cat.startsWith('_type:') ? typeOf(t) === F.cat.slice(6) : t.categoryId === F.cat)) &&
       (!q || t.desc.toUpperCase().includes(q) || (t.note || '').toUpperCase().includes(q) || merchantNote(t).toUpperCase().includes(q)))
       .sort((a, b) => b.date.localeCompare(a.date) || (a.seq || 0) - (b.seq || 0));
   }
@@ -2033,7 +2060,7 @@ else if (typeof exports === 'object')
     return `
       <div class="toolbar"><h2>Transactions</h2>${periodSelect('txPeriod')}
         <select id="fAcct"><option value="">All accounts</option>${S.accounts.map(a => `<option value="${a.id}" ${F.acct === a.id ? 'selected' : ''}>${h(a.name)}</option>`).join('')}</select>
-        <select id="fCat"><option value="">All categories</option><option value="_none" ${F.cat === '_none' ? 'selected' : ''}>Uncategorised</option>
+        <select id="fCat"><option value="">All categories</option><option value="_work" ${F.cat === '_work' ? 'selected' : ''}>💼 Work expenses</option><option value="_none" ${F.cat === '_none' ? 'selected' : ''}>Uncategorised</option>
           ${['expense', 'income', 'investment', 'transfer'].map(ty => `<option value="_type:${ty}" ${F.cat === '_type:' + ty ? 'selected' : ''}>All ${ty === 'expense' ? 'spending' : ty === 'investment' ? 'investments' : ty === 'transfer' ? 'transfers' : 'income'}</option>`).join('')}
           ${S.categories.map(c => `<option value="${c.id}" ${F.cat === c.id ? 'selected' : ''}>${h(c.name)}</option>`).join('')}</select>
         <input id="fQ" type="search" placeholder="Search description or note…" value="${h(F.q)}">
@@ -2052,7 +2079,7 @@ else if (typeof exports === 'object')
         </div>
         <p class="muted small">Tip: create an account called "Cash" for cash spends.</p>
       </div>
-      <p class="muted small">${list.length} transactions · out ${money(out, true)} · in ${money(inn, true)}</p>
+      <p class="muted small">${list.length} transactions · out ${money(out, true)} · in ${money(inn, true)} · <span class="swipehint">swipe a payment right (or tap 💼) to mark it as a work expense</span></p>
       <div class="tablewrap"><table class="tx">
         <thead><tr><th>Date</th><th>Account</th><th>Description</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead>
         <tbody>${list.slice(0, F.limit).map(txRow).join('') || '<tr><td colspan="6" class="muted">No transactions match.</td></tr>'}</tbody></table></div>
@@ -2063,10 +2090,10 @@ else if (typeof exports === 'object')
     return `<tr data-id="${t.id}" class="${!t.categoryId ? 'unc' : ''} ${t.unsure ? 'unsure' : ''}">
       <td class="nowrap">${fmtDate(t.date)}</td><td class="nowrap muted">${h(a ? a.name : '?')}</td>
       <td class="desc"><span class="dfull" title="${h(t.desc)} (tap to see it all)">${h(t.desc)}</span>${noteHtml(t)}
-        ${t.linkId ? `<span class="tag link" title="Matched with the other side of this transfer">↔ linked</span>` : ''}${t.unsure ? `<span class="tag warn" title="The parser wasn't sure if this was money in or out">check in/out</span>` : ''}</td>
+        ${t.linkId ? `<span class="tag link" title="Matched with the other side of this transfer">↔ linked</span>` : ''}${t.unsure ? `<span class="tag warn" title="The parser wasn't sure if this was money in or out">check in/out</span>` : ''}${t.work && t.dir === 'debit' ? `<span class="tag work" title="Tagged as a work expense: shows under Professional expenses in For CA">💼 work</span>` : ''}</td>
       <td><select class="catSel">${catOptions(t.categoryId, true)}</select></td>
       <td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}"><button class="dirBtn" title="Switch money in / money out">${t.dir === 'credit' ? '+' : '−'}</button>${money(t.amount, true)}</td>
-      <td class="nowrap"><button class="icon noteBtn" title="Add a note">✎</button>${t.linkId ? `<button class="icon unlinkBtn" title="Unlink transfer">⨯↔</button>` : ''}<button class="icon delBtn" title="Delete">🗑</button></td></tr>`;
+      <td class="nowrap">${t.dir === 'debit' ? `<button class="icon workBtn ${t.work ? 'on' : ''}" title="${t.work ? 'Work expense (tap to remove)' : 'Mark as a work expense (or swipe the row right)'}">💼</button>` : ''}<button class="icon noteBtn" title="Add a note">✎</button>${t.linkId ? `<button class="icon unlinkBtn" title="Unlink transfer">⨯↔</button>` : ''}<button class="icon delBtn" title="Delete">🗑</button></td></tr>`;
   }
 
   /** User picked a category for one transaction; offer to remember it. */
@@ -2128,6 +2155,7 @@ else if (typeof exports === 'object')
           ${ts.length > 1 ? `<button class="link oneToggle">These aren't all the same — sort them one by one</button>` : ''}
           <div class="formrow">
             <select class="gCat"><option value="">Choose category…</option>${catOptions('', false)}</select>
+            ${dir !== 'credit' ? `<label class="chk" title="Stays in its category on the Dashboard; listed under Professional expenses in For CA"><input type="checkbox" class="gWork"> 💼 Work expense</label>` : ''}
             <label class="chk"><input type="checkbox" class="gRemember" checked> Remember: text contains</label>
             <input class="gPat" value="${h(k)}" title="Future transactions whose description contains this text get the same category">
             <select class="gDir"><option value="any">in or out</option><option value="debit" ${dir === 'debit' ? 'selected' : ''}>money out only</option><option value="credit" ${dir === 'credit' ? 'selected' : ''}>money in only</option></select>
@@ -2142,6 +2170,35 @@ else if (typeof exports === 'object')
   let importErrors = [];
   let importAcct = null;
   const openImpGroups = new Set(), openCatGroups = new Set();
+  /** 💼 work tag: the payment keeps its category on the Dashboard and is listed under Professional expenses in For CA. */
+  function toggleWork(t) {
+    if (t.dir !== 'debit') return;
+    t.work = !t.work; t.workBy = 'user'; save(); render();
+    toast(t.work ? '💼 Marked as a work expense. It shows under Professional expenses in For CA.' : 'No longer a work expense.');
+  }
+  // swipe a payment right on the Transactions tab to tag it (vertical scrolling is left to the browser)
+  (() => {
+    let sw = null;
+    document.addEventListener('touchstart', e => {
+      const tr = e.target.closest && e.target.closest('table.tx tbody tr[data-id]');
+      if (!tr || e.touches.length !== 1 || e.target.closest('input, button')) { sw = null; return; }   // a drag that starts on the category menu still counts
+      sw = { tr, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, horiz: null };
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+      if (!sw) return;
+      const dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
+      if (sw.horiz === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) sw.horiz = Math.abs(dx) > Math.abs(dy) * 1.5 && dx > 0;
+      if (!sw.horiz) return;
+      sw.dx = Math.max(0, Math.min(dx, 110));
+      sw.tr.style.transform = `translateX(${sw.dx}px)`; sw.tr.classList.toggle('swipeok', sw.dx > 70);
+    }, { passive: true });
+    document.addEventListener('touchend', () => {
+      if (!sw) return;
+      const { tr, dx, horiz } = sw; sw = null;
+      tr.style.transform = ''; tr.classList.remove('swipeok');
+      if (horiz && dx > 70) { const t = S.txns.find(x => x.id === tr.dataset.id); if (t) toggleWork(t); }
+    });
+  })();
   document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('catGroup')) { if (d.open) openCatGroups.add(d.dataset.ty); else openCatGroups.delete(d.dataset.ty); } }, true);
   document.addEventListener('click', e => { const sp = e.target.closest && e.target.closest('.dfull'); if (sp) sp.classList.toggle('open'); });
   document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('impGroup')) { if (d.open) openImpGroups.add(d.dataset.acct); else openImpGroups.delete(d.dataset.acct); } }, true);
@@ -2815,7 +2872,7 @@ else if (typeof exports === 'object')
               <div class="cagh"><button class="link caToggle">${open ? '▾' : '▸'} ${h(g.name)}</button><span class="muted small">${b.txns.length} txn${b.txns.length > 1 ? 's' : ''}</span><b class="num">${money(b.total, true)}</b></div>
               ${g.hint ? `<div class="muted small cahint">${h(g.hint)}${g.id === 'prof' && prof > 0 ? ` If the hospital deducted 10% TDS on all of it, gross fees would be about <b>${money(prof / 0.9)}</b>; check against your AIS.` : ''}</div>` : ''}
               ${open ? `<table class="mini catx">${b.txns.slice().sort((a, c) => a.date.localeCompare(c.date)).slice(0, 400).map(t => `<tr data-id="${t.id}">
-                <td class="nowrap muted">${fmtDate(t.date)}</td><td class="desc">${h(t.desc)}<div class="muted small">${h((acct(t.accountId) || {}).name || '')} · ${h((cat(t.categoryId) || {}).name || '')}${t.taxGroup ? ' · <b>moved here by you</b>' : ''}</div></td>
+                <td class="nowrap muted">${fmtDate(t.date)}</td><td class="desc">${h(t.desc)}<div class="muted small">${h((acct(t.accountId) || {}).name || '')} · ${h((cat(t.categoryId) || {}).name || '')}${t.work && t.dir === 'debit' && !t.taxGroup ? ' · 💼 tagged work' : ''}${t.taxGroup ? ' · <b>moved here by you</b>' : ''}</div></td>
                 <td class="num nowrap ${t.dir === 'credit' ? 'pos' : ''}">${t.dir === 'credit' ? '+' : '−'}${money(t.amount, true)}</td>
                 <td><select class="txGroup" title="Move this transaction to another CA group">${groupOptions(t.taxGroup || '', true)}</select></td></tr>`).join('')}</table>` : ''}
             </div>`;
@@ -2838,11 +2895,11 @@ else if (typeof exports === 'object')
       if (by._unsorted) rows.push(['(not categorised)', '', by._unsorted.txns.length, '']);
       download(`CA-summary-${fy}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
     } else {
-      const rows = [['Date', 'Account', 'Description', 'Category', 'Head', 'CA group', 'Money out', 'Money in', 'Note']];
+      const rows = [['Date', 'Account', 'Description', 'Brand / merchant note', 'Category', 'Head', 'CA group', 'Money out', 'Money in', 'Note', 'Work expense']];
       for (const t of list.slice().sort((a, b) => a.date.localeCompare(b.date))) {
         const g = tgroup(taxGroupOf(t));
         if (g ? (g.head === 'Ignore' || (g.head === 'Personal' && !S.settings.caIncludePersonal)) : !S.settings.caIncludePersonal) continue;
-        rows.push([t.date, (acct(t.accountId) || {}).name, t.desc, merchantNote(t), (cat(t.categoryId) || {}).name || '', g ? g.head : '', g ? g.name : '(not categorised)', t.dir === 'debit' ? t.amount.toFixed(2) : '', t.dir === 'credit' ? t.amount.toFixed(2) : '', t.note || '']);
+        rows.push([t.date, (acct(t.accountId) || {}).name, t.desc, merchantNote(t), (cat(t.categoryId) || {}).name || '', g ? g.head : '', g ? g.name : '(not categorised)', t.dir === 'debit' ? t.amount.toFixed(2) : '', t.dir === 'credit' ? t.amount.toFixed(2) : '', t.note || '', t.work && t.dir === 'debit' ? 'yes' : '']);
       }
       download(`CA-transactions-${fy}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
     }
@@ -2863,7 +2920,7 @@ else if (typeof exports === 'object')
           <button class="primary" id="rAdd">Add rule</button></div></section>
       <section class="card"><h3>Your rules (${S.rules.length})</h3>
         ${S.rules.length ? `<table class="mini rules">${S.rules.slice().sort((a, b) => a.pattern.localeCompare(b.pattern)).map(r => `<tr data-rule="${r.id}">
-          <td><code>${h(r.pattern)}</code></td><td class="muted">${r.dir === 'debit' ? 'money out' : r.dir === 'credit' ? 'money in' : 'in or out'}${r.accountId ? ' · ' + h((acct(r.accountId) || {}).name || '') : ''}</td>
+          <td><code>${h(r.pattern)}</code>${r.dir !== 'credit' ? ` <label class="chk small" title="Payments matched by this rule are marked as work expenses"><input type="checkbox" class="ruleWork" ${r.work ? 'checked' : ''}> 💼 work</label>` : ''}${Categorizer.isCodeRule(r.pattern) ? '<div class="small" style="color:#b45309">⚠ Ignored: this text is only a transaction-type code (P2A, IFT, NEFT CR…), so it would match unrelated payments. Delete it and sort those payments again in Review.</div>' : ''}</td><td class="muted">${r.dir === 'debit' ? 'money out' : r.dir === 'credit' ? 'money in' : 'in or out'}${r.accountId ? ' · ' + h((acct(r.accountId) || {}).name || '') : ''}</td>
           <td><select class="ruleCat">${catOptions(r.categoryId, false)}</select></td><td class="num muted">${counts[r.id] || 0} matches</td><td><button class="icon delRule" title="Delete rule">🗑</button></td></tr>`).join('')}</table>`
         : '<p class="muted">None yet. They get created when you sort things in Review.</p>'}</section>
       <section class="card"><h3>Small payments</h3>
@@ -2887,6 +2944,7 @@ else if (typeof exports === 'object')
   function addRule(pattern, categoryId, dir, accountId) {
     pattern = (pattern || '').trim();
     if (pattern.length < 2 || !categoryId) { toast('A rule needs some text (2+ letters) and a category.', { error: true }); return null; }
+    if (Categorizer.isCodeRule(pattern)) { toast(`"${pattern}" is only a transaction-type code (like P2A, IFT, NEFT CR), so it would match unrelated payments. Use the name of the person or company instead.`, { error: true }); return null; }
     let r = S.rules.find(x => x.pattern.toUpperCase() === pattern.toUpperCase() && (x.dir || 'any') === dir && (x.accountId || '') === (accountId || ''));
     if (r) r.categoryId = categoryId; else { r = { id: uid(), pattern, categoryId, dir: dir || 'any', accountId: accountId || null }; S.rules.push(r); }
     applyRules(); linkTransfers(); save();
@@ -3002,6 +3060,7 @@ else if (typeof exports === 'object')
     if (t && el.classList.contains('okBtn')) { t.unsure = false; save(); return render(); }
     if (t && el.classList.contains('delBtn')) { if (!confirm('Delete this transaction?')) return; if (t.linkId) unlink(t); S.txns.splice(S.txns.indexOf(t), 1); save(); return render(); }
     if (t && el.classList.contains('unlinkBtn')) { unlink(t); save(); return render(); }
+    if (t && el.classList.contains('workBtn')) { toggleWork(t); return; }
     if (t && el.classList.contains('noteBtn')) {
       const k = t.mkey || merchantKey(t.desc);
       modal(`<h3>Notes</h3><p class="muted small">${h(t.desc)}</p>
@@ -3031,12 +3090,15 @@ else if (typeof exports === 'object')
       const key = grp.dataset.key;
       const members = S.txns.filter(x => !x.categoryId && reviewVisible(x) && (x.mkey || merchantKey(x.desc)) === key);
       let n = members.length;
+      const work = !!($('.gWork', grp) && $('.gWork', grp).checked);
       if ($('.gRemember', grp).checked) {
         const r = addRule($('.gPat', grp).value, c, $('.gDir', grp).value);
         if (!r) return;
+        if (work) { r.work = true; applyRules(); }
         n = S.txns.filter(x => x.ruleId === r.id).length;
         for (const x of members) if (!x.categoryId) { x.categoryId = c; x.catBy = 'user'; }
       } else { for (const x of members) { x.categoryId = c; x.catBy = 'user'; } }
+      if (work) for (const x of members) if (x.dir === 'debit') { x.work = true; x.workBy = 'user'; }
       linkTransfers(); save(); render();
       return toast(`${n} transaction${n !== 1 ? 's' : ''} → ${cat(c).name}.`);
     }
@@ -3184,6 +3246,7 @@ else if (typeof exports === 'object')
     const row = el.closest('tr[data-id]');
     if (row && el.classList.contains('catSel')) return setCategory(txById(row.dataset.id), el.value);
     const rl = el.closest('tr[data-rule]');
+    if (rl && el.classList.contains('ruleWork')) { const r = S.rules.find(x => x.id === rl.dataset.rule); r.work = el.checked; applyRules(); save(); return render(); }
     if (rl && el.classList.contains('ruleCat')) { const r = S.rules.find(x => x.id === rl.dataset.rule); r.categoryId = el.value; applyRules(); save(); return render(); }
     if (['smOn', 'smMax', 'smCat', 'smUpi'].includes(el.id)) {
       S.settings.smallUpi = { on: $('#smOn').checked, max: Math.max(1, parseFloat($('#smMax').value) || 200), categoryId: $('#smCat').value, upiOnly: $('#smUpi').checked };
@@ -3361,7 +3424,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.11.30-2206';
+window.APP_VERSION = '2026.12.15-1247';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
