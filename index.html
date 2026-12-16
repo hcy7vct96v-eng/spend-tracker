@@ -210,7 +210,7 @@ body.teaching { overflow:hidden; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.12.16-1644';</script>
+<script>window.APP_VERSION = '2026.12.16-1706';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -1534,23 +1534,65 @@ else if (typeof exports === 'object')
     // the statement's own period ("Billing Period 15 Aug, 2026 - 14 Sep, 2026", "From : 01/04/2026 To : 30/11/2026")
     let period = null;
     {
-      const RD = /(\d{1,2})[\/\-\. ](\d{1,2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\/\-\. ,]*(\d{4}|\d{2})(?!\d)/ig;
+      const MON = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+      // day-month-year ("15/08/2026", "15 Aug, 2026", "15-Aug-26") or month-day-year ("August 15, 2026")
+      const RD = new RegExp(`(?:\\b(\\d{1,2})[\\/\\-\\. ](\\d{1,2}|(?:${MON})[a-z]*)[\\/\\-\\. ,']*(\\d{4}|\\d{2})(?!\\d))|(?:\\b(${MON})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})(?!\\d))`, 'ig');
+      const datesIn = txt => {
+        const ds = []; let m; RD.lastIndex = 0;
+        while ((m = RD.exec(txt))) {
+          let d, mo, y;
+          if (m[1]) { d = +m[1]; mo = /\d/.test(m[2]) ? +m[2] : MONTHS[m[2].slice(0, 3).toLowerCase()]; y = +m[3]; if (m[3].length === 2) y += 2000; }
+          else { mo = MONTHS[m[4].toLowerCase()]; d = +m[5]; y = +m[6]; }
+          if (validDate(y, mo, d)) ds.push(iso(y, mo, d));
+        }
+        return ds;
+      };
       const tds = txns.map(t => t.date).sort();
+      const DAY = 864e5, t0 = tds.length ? Date.parse(tds[0]) : null, t1 = tds.length ? Date.parse(tds[tds.length - 1]) : null;
+      const fits = (a, b, slack) => !tds.length || (t0 >= Date.parse(a) - slack * DAY && t1 <= Date.parse(b) + slack * DAY);
+      const tryRange = ds => {
+        if (ds.length < 2 || ds[0] >= ds[1]) return false;
+        const days = (Date.parse(ds[1]) - Date.parse(ds[0])) / DAY;
+        if (days < 6 || days > 400 || !fits(ds[0], ds[1], 5)) return false;
+        period = { from: ds[0], to: ds[1] }; return true;
+      };
+      // 1. a labelled range: "Billing Period …", "From … To …", "Statement period : March 15, 2026 to April 14, 2026"
       for (let i = 0; i < allLines.length && !period; i++) {
         const L = allLines[i];
         if (!/period|from|between|billing|statement\s+(for|of)/i.test(L.text)) continue;
         const txt = L.text + ' ' + (allLines[i + 1] && allLines[i + 1].page === L.page && L.y - allLines[i + 1].y < 14 ? allLines[i + 1].text : '');
-        const ds = []; let m; RD.lastIndex = 0;
-        while ((m = RD.exec(txt))) {
-          const mo = /\d/.test(m[2]) ? +m[2] : MONTHS[m[2].toLowerCase()]; let y = +m[3]; if (m[3].length === 2) y += 2000;
-          if (validDate(y, mo, +m[1])) ds.push(iso(y, mo, +m[1]));
+        tryRange(datesIn(txt));
+      }
+      // 2. a bare range in one cell on the first page: "16 Aug 2026 - 15 Sep 2026", "01/04/2026 to 30/11/2026"
+      for (const L of allLines) {
+        if (period || L.page !== 1) break;
+        for (const c of L.cells) {
+          const ds = datesIn(c.text); if (ds.length !== 2) continue;
+          const rest = c.text.replace(RD, '').replace(/\b(to|till|until|upto|up to)\b/ig, '').replace(/[\s\-–—:,.()]/g, '');
+          if (rest.length <= 1 && tryRange(ds)) break;
         }
-        if (ds.length < 2 || ds[0] >= ds[1]) continue;
-        const days = (Date.parse(ds[1]) - Date.parse(ds[0])) / 864e5;
-        if (days < 6 || days > 400) continue;
-        // the transactions should fall inside it (a few days' slack)
-        if (tds.length && (Date.parse(tds[0]) < Date.parse(ds[0]) - 5 * 864e5 || Date.parse(tds[tds.length - 1]) > Date.parse(ds[1]) + 5 * 864e5)) continue;
-        period = { from: ds[0], to: ds[1] };
+      }
+      // 3. only a month: "Selected Statement Month  Jun 2026", "Statement Month: 06/2026"
+      for (let i = 0; i < allLines.length && !period; i++) {
+        const L = allLines[i];
+        if (!/(statement|bill(ing)?)\s+month|month\s+of\s+(the\s+)?statement/i.test(L.text)) continue;
+        const near = allLines.filter(L2 => L2.page === L.page && L.y - L2.y >= -2 && L.y - L2.y <= 30);
+        const lab = L.cells.find(c => /month/i.test(c.text)) || L.cells[0];
+        for (const L2 of near) for (const c of L2.cells) {
+          if (period) break;
+          const t = (L2 === L && c === lab) ? c.text.replace(/^.*month\s*:?\s*/i, '') : c.text;
+          if (L2 !== L && (c.x + (c.w || 0) < lab.x - 5 || c.x > lab.x + Math.max(lab.w || 0, 60) + 5)) continue;   // under the label
+          if (L2 === L && c !== lab && c.x < lab.x) continue;
+          const m = new RegExp(`^\\s*(?:(${MON})[a-z]*\\.?[\\s\\-',]*(\\d{4}|\\d{2})|(\\d{1,2})[\\/\\-](\\d{4}))\\s*$`, 'i').exec(t);
+          if (!m) continue;
+          let mo, y; if (m[1]) { mo = MONTHS[m[1].toLowerCase()]; y = +m[2]; if (m[2].length === 2) y += 2000; } else { mo = +m[3]; y = +m[4]; }
+          if (!(mo >= 1 && mo <= 12)) continue;
+          let a = iso(y, mo, 1), b = iso(y, mo, new Date(Date.UTC(y, mo, 0)).getUTCDate());
+          if (!fits(a, b, 40)) continue;
+          // a card's cycle can start in the previous month: stretch to cover every transaction
+          if (tds.length) { if (tds[0] < a) a = tds[0]; if (tds[tds.length - 1] > b) b = tds[tds.length - 1]; }
+          period = { from: a, to: b, monthOnly: true };
+        }
       }
     }
     return {
@@ -3461,7 +3503,10 @@ else if (typeof exports === 'object')
       toast(`Reading ${f.name}…`);
       readPdf(f, a && a.type === 'card' ? 'card' : 'bank', null, a).then(pages => {
         const r = parseStatement(pages, { accountType: a && a.type === 'card' ? 'card' : 'bank' });
+        const ty = a && a.type === 'card' ? 'card' : 'bank', rc = (S.recipes || {})[im.accountId];
+        if (rc && rc.type === ty) { const got = applyRecipe(r.lines, rc); if (Object.keys(got).length) { r.totals = Object.assign({}, r.totals || {}, got, { card: ty === 'card', recipe: true }); if (got.debit != null || got.credit != null) r.totals.source = null; } }
         im.totals = r.totals || null; im.checked = true; im.ocr = !!pages.ocr;
+        if (r.period) im.period = r.period;   // the statement's own dates, for the date ranges in Past imports
         if (f.name !== im.file) im.recheckedWith = f.name;
         save(); render();
         const res = importCheck(im).split('<br>')[0].replace(/<[^>]+>/g, '');
@@ -3661,7 +3706,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.12.16-1644';
+window.APP_VERSION = '2026.12.16-1706';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
