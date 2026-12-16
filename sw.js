@@ -1,5 +1,5 @@
 // Keeps the app working offline. It only ever loads the app's own files - never your data.
-const VERSION = '2026.12.15-1247';
+const VERSION = '2026.12.16-1521';
 const C = 'money-tracker-' + VERSION;
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {

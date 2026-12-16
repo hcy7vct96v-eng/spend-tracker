@@ -194,7 +194,7 @@ details summary { cursor:pointer; color:var(--text2); margin-top:8px; }
 </style>
 </head>
 <body>
-<script>window.APP_VERSION = '2026.12.15-1247';</script>
+<script>window.APP_VERSION = '2026.12.16-1521';</script>
 <header><div class="brand">₹ Money Tracker <small>🔒 <span class="hideM">offline · your data stays on this device</span></small></div><nav id="tabs"></nav></header>
 <main id="main"></main>
 <div id="lock" class="hidden"></div>
@@ -804,7 +804,7 @@ else if (typeof exports === 'object')
         // summary table, not the heading of a transaction table
         const N0 = allLines[i + 1];
         const summaryRow = N0 && N0.page === L.page && L.y - N0.y <= 22 && !matchDateLoose(N0.cells[0].text) &&
-          N0.cells.filter(c => parseAmount(c.text)).length >= 2 && N0.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text));
+          N0.cells.filter(c => parseAmount(c.text)).length >= 2 && N0.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text) || /^(c|d|cr|dr)\.?$/i.test(c.text));
         if (!summaryRow) { header = hd; continue; }
       }
       const amtCells = L.cells.filter(c => parseAmount(c.text));
@@ -921,7 +921,7 @@ else if (typeof exports === 'object')
       const c = { vals: candidates(p.a, p.raw, phantom), printed: p.a.value, l, page: p.page || 1 };
       const add = k => { if (slots[k].length < 3) slots[k].push(c); };
       if (/opening|previous\s+(balance|statement|outstanding|due)|last\s+statement\s+bal/i.test(l)) { add('opening'); continue; }
-      if (/total\s+(amount\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance|net\s+balance|^total\s+due/i.test(l)) { add('closing'); continue; }
+      if (/total\s+(amount\s+|payment\s+)?due|net\s+outstanding|closing\s+bal|new\s+balance|total\s+outstanding|outstanding\s+balance|amount\s+payable|current\s+outstanding|statement\s+balance|net\s+balance|^total\s+due/i.test(l)) { add('closing'); continue; }
       if (/minimum|due|balance|outstanding/i.test(l)) continue;
       if (/payment|credit|refund|reversal|received|repayment/i.test(l)) { add('credit'); continue; }
       if (/purchase|spend|debit|transaction/i.test(l)) { add('debit'); continue; }
@@ -1028,7 +1028,7 @@ else if (typeof exports === 'object')
     for (let i = 0; i < allLines.length - 1; i++) {
       const L = allLines[i], N = allLines[i + 1];
       if (!findHeader(L) || N.page !== L.page || L.y - N.y > 22 || matchDateLoose(N.cells[0].text)) continue;
-      if (N.cells.filter(c => parseAmount(c.text)).length >= 2 && N.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text))) { L.summary = N.summary = true; }
+      if (N.cells.filter(c => parseAmount(c.text)).length >= 2 && N.cells.every(c => parseAmount(c.text) || /^\d{1,4}$/.test(c.text) || /^(c|d|cr|dr)\.?$/i.test(c.text))) { L.summary = N.summary = true; }
     }
 
     // Rows built AROUND their date (Dhanlaxmi): description above and below the date line, the amount on a line just
@@ -1065,6 +1065,30 @@ else if (typeof exports === 'object')
           d.text = d.cells.map(c => c.text).join(' ');
           for (const l of ls) l.merged = true;
         }
+      }
+    }
+    // Description halves printed a few points above and below a row's date line (Equitas): closer than any normal line
+    // gap, so they belong to that row. Join them: the part above first, then the row's own text, then the part below.
+    {
+      const rows = allLines.filter(l => !l.summary && !l.merged && matchDateLoose(l.cells[0].text) && l.cells.some(c => parseAmount(c.text)));
+      const near = new Map();
+      for (const l of allLines) {
+        if (l.summary || l.merged || matchDateLoose(l.cells[0].text) || l.cells.some(c => parseAmount(c.text)) || findHeader(l)) continue;
+        let best = null, bd = 1e9;
+        for (const d of rows) if (d.page === l.page && Math.abs(d.y - l.y) < bd) { bd = Math.abs(d.y - l.y); best = d; }
+        if (best && bd <= Math.max(5, (best.h || 8) * 0.75)) { if (!near.has(best)) near.set(best, []); near.get(best).push(l); }
+      }
+      for (const [d, ls] of near) {
+        const isDate = c => matchDateLoose(c.text) && c.text.trim().length <= 12;
+        const own = d.cells.filter(c => !isDate(c) && !parseAmount(c.text));
+        const above = ls.filter(l => l.y > d.y).sort((a, b) => b.y - a.y), below = ls.filter(l => l.y < d.y).sort((a, b) => b.y - a.y);
+        const text = [...above.map(l => l.text), ...own.map(c => c.text), ...below.map(l => l.text)].join(' ').replace(/\s+/g, ' ').trim();
+        const x = Math.min(...[...own, ...ls.flatMap(l => l.cells)].map(c => c.x));
+        d.cells = d.cells.filter(c => !own.includes(c));
+        const k = d.cells.findIndex(c => !isDate(c));
+        d.cells.splice(k < 0 ? d.cells.length : k, 0, { text, x, w: 10 });
+        d.text = d.cells.map(c => c.text).join(' ');
+        for (const l of ls) l.merged = true;
       }
     }
     // Infer statement year for dates printed without a year.
@@ -1127,7 +1151,7 @@ else if (typeof exports === 'object')
         if (isRowish(allLines[i]) || allLines[i].merged || allLines[i].summary) continue;
         let j = i; while (j + 1 < allLines.length && allLines[j + 1].page === allLines[i].page && !isRowish(allLines[j + 1]) && !allLines[j + 1].merged) j++;
         const B = allLines[j + 1], A = allLines[i - 1];
-        if (!B || B.page !== allLines[i].page || !matchDateLoose(B.cells[0].text)) { i = j; continue; }
+        if (!B || B.page !== allLines[i].page || !matchDateLoose(B.cells[0].text) || !B.cells.some(c => parseAmount(c.text))) { i = j; continue; }   // only into a real row with an amount
         const run = allLines.slice(i, j + 1);
         if (run.some(l => findHeader(l) || RE_SKIP.test(l.text) || /page\s+\d|statement\s+of|^\*/i.test(l.text))) { i = j; continue; }
         // gaps: A -> first, between run lines, last -> B
@@ -1146,7 +1170,8 @@ else if (typeof exports === 'object')
     let lead = [];
     for (const line of allLines) {
       if (line.merged || line.summary) continue;
-      if (line.leadNext) { lead.push(line.text); continue; }
+      if (lead.length && line.page !== lead.page) lead = [];   // never carry leftover lines onto another page
+      if (line.leadNext) { lead.push(line.text); lead.page = line.page; continue; }
       const h = findHeader(line);
       if (h) { header = h; cur = null; lastLine = line; continue; }
 
@@ -1199,7 +1224,7 @@ else if (typeof exports === 'object')
       if (rest) cells[0] = { text: rest, x: first.x + first.w * (dm.len / first.text.length), w: first.w * (1 - dm.len / first.text.length) };
       else cells.shift();
 
-      const descParts = [], descCells = [], amts = [];
+      const descParts = [], descCells = [], amts = []; let colDir = null;
       let descX = null;
       for (let i = 0; i < cells.length; i++) {
         let c = cells[i];
@@ -1230,6 +1255,8 @@ else if (typeof exports === 'object')
         }
         if (matchDate(c.text) && matchDate(c.text).len >= c.text.length - 1) continue; // value date column
         if (/^[|\]\[]*\s*\d{1,2}:\d{2}(:\d{2})?\s*[|\]\[]*$/.test(c.text) || /^[|\]\[°®©]+$/.test(c.text)) continue;   // time column / table borders
+        if (/^(₹|rs\.?|inr|`)$/i.test(c.text.trim())) continue;   // a currency sign printed on its own in front of the amount
+        if (amts.length && /^(debit|credit|dr|cr)\.?$/i.test(c.text.trim())) { colDir = /^(debit|dr)/i.test(c.text.trim()) ? 'debit' : 'credit'; continue; }   // a Debit/Credit column after the amount
         if (descParts.length && /^[A-Z0-9]{10,}$/i.test(c.text) && (c.text.match(/\d/g) || []).length >= 8) continue; // ref/cheque no. column
         if (/^\d{10,}$/.test(c.text)) continue;   // serial / reference number column before the description
         if (isCard && descParts.length && /^[-−]?\d{1,5}$/.test(c.text) && c.x - (descCells[descCells.length - 1].x + descCells[descCells.length - 1].w) > 15 && cells.slice(i + 1).some(z => parseAmount(z.text))) continue;   // reward points column
@@ -1295,6 +1322,7 @@ else if (typeof exports === 'object')
         } else y = new Date().getFullYear();
       }
       if (dm.repaired) repairedDates++;
+      if (colDir) { dir = colDir; how = 'column'; }   // the statement's own Debit/Credit column decides
       const leadText = lead.join(' '); lead = [];
       const fullDesc = leadText ? (leadText + (/[-\/]$/.test(leadText) ? '' : ' ') + (desc || '')).trim() : desc;
       cur = { date: iso(y, mo, d), desc: fullDesc || '(no description)', amount, dir, balance, how, descX, cont: 0, page: line.page, noDec: noDecFlag, rawAmt, lineY: line.y };
@@ -1369,6 +1397,20 @@ else if (typeof exports === 'object')
       if (mm) warnings.push(`${mm} row(s) don't add up with the running balance — the amount may have been misread. They're marked "check amount".`);
     }
     if (!isCard && txns.length >= 3 && txns.every(t => t.balance == null)) warnings.push('No running balance was found, so this may be a credit card statement. If so, click "read as credit card instead" above (and set the account type to Credit card in Settings).');
+    // the statement doesn't look like the kind of account it's being imported into
+    {
+      const allText = allLines.map(l => l.text).join(' ');
+      const balCol = allLines.some(l => { const hd = findHeader(l); return hd && hd.balance != null && hd.debit != null && hd.credit != null; });
+      // bank statements carry two figures on almost every row (the amount and the running balance); cards carry one
+      const dated = allLines.filter(l => !l.summary && matchDateLoose(l.cells[0].text));
+      const twoFig = dated.filter(l => l.cells.filter(c => parseAmount(c.text)).length >= 2).length;
+      const withBal = Math.max(txns.filter(t => t.balance != null).length, twoFig);
+      const cardWords = /total\s+(amount|payment)\s+due|minimum\s+(amount|payment)\s+due|min\.?\s+amt\.?\s+due|credit\s+limit/i.test(allText);
+      if (isCard && (balCol || twoFig >= dated.length * 0.8) && withBal >= Math.max(3, txns.length * 0.6) && !cardWords)
+        warnings.unshift('⚠ This looks like a BANK ACCOUNT statement (it has Withdrawal / Deposit and running Balance columns), but it is being imported into a credit card account. Discard it and import it into your bank account instead — read as a card, deposits are counted as spending.');
+      else if (!isCard && cardWords && !balCol && withBal < txns.length * 0.3)
+        warnings.unshift('⚠ This looks like a CREDIT CARD statement (it shows Total / Minimum Amount Due and a credit limit), but it is being imported into a bank account. Discard it and import it into your card account instead.');
+    }
     if (undated) warnings.push(`${undated} row(s) had a date the scan couldn't read; they were given the date of the row above and are marked "check date".`);
     if (repairedDates) warnings.push(`${repairedDates} date(s) were misread by the scan (e.g. "090CT") and were repaired.`);
     // Compare with the statement's own totals; fix amounts that lost their decimal point if that makes them agree
@@ -3424,7 +3466,7 @@ else if (typeof exports === 'object')
 </script>
 <script>
 // Offline install support (only when served over https / localhost; ignored when opened as a file).
-window.APP_VERSION = '2026.12.15-1247';
+window.APP_VERSION = '2026.12.16-1521';
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { window.__swReg = reg; reg.update().catch(() => {}); }).catch(() => {});
   let reloaded = false;
